@@ -4,7 +4,8 @@
 // a runtime exception or a horizontal page scroll. It also exercises Plans, warnings and page extras, with captures in .hud-tmp/.
 // HUD_TEST_BROWSER picks another Chromium-based browser. HUD_TEST_SCREENSHOTS overrides the capture directory.
 // HUD_TEST_GPU=1 drops --disable-gpu so the cockpit's real scene frame is drawn on the machine's graphics device (the
-// renderer Edge chose is printed). HUD_TEST_ONLY=cockpit runs only the cockpit checks.
+// renderer Edge chose is printed). HUD_TEST_ONLY=cockpit runs only the cockpit checks; HUD_TEST_ONLY=usage runs the Usage
+// page checks (token-history P2), then the cockpit checks.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -226,10 +227,17 @@ try {
     })()`);
     assert.deepEqual(before, { below: true, amber: true, text: 'Context reached 80%' });
     await capture('warning', width, height);
+    // The demo's coordinator climbs through its own 80% and 90% context warnings on a wall-clock loop, so more than one
+    // warning can exist: the check follows the one it dismisses, by its alert id.
+    const dismissedId = await evaluate(`document.querySelector('${amber}').dataset.alertId`);
+    assert.ok(dismissedId, 'the dismissed warning has an alert id');
     await click(amber + ' .ban-x');
     const peak = await evaluate(`document.querySelector('${chart}').getAttribute('aria-label')`);
     await until(`document.querySelector('${chart}').getAttribute('aria-label') !== ${JSON.stringify(peak)}`, 'real SSE changed the plotted output');
-    assert.ok(await evaluate(`!document.querySelector('${amber}') && !!document.querySelector('${red}')`),
+    // A dismissed row stays in the DOM with class "leave" for 200 ms (animation.mjs leaveEl), so a state push that lands
+    // right after the click would otherwise be checked while the row is still fading out.
+    await until(`!document.querySelector('[data-alert-id=${JSON.stringify(dismissedId)}].leave')`, 'the dismissed warning finished leaving');
+    assert.ok(await evaluate(`!document.querySelector('[data-alert-id=${JSON.stringify(dismissedId)}]') && !!document.querySelector('${red}')`),
       'the warning stays dismissed after a state push and the red banner stays visible');
 
     const transitions = await evaluate(`(async () => {
@@ -329,6 +337,10 @@ try {
     assert.deepEqual(await evaluate(expression), focused, 'a feed label focuses all three panels');
     await click(dismiss);
 
+    // The map names a project on its arc only where the arc has a free stretch (network-map.mjs drawGroups), and the
+    // demo's nodes change on a wall-clock loop. At 1440x900 the panel is 644 px wide and in some demo states no arc is
+    // free, so no label exists to wait for. A 1920x1080 window gives every state room; the loop below sets its own sizes.
+    await call('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
     await openHud('/?view=network');
     const arc = '.net .g-lbl[role="button"]';
     await until(`document.querySelector('${arc}')`, 'the demo draws an interactive network group label');
@@ -832,6 +844,144 @@ try {
   }
 
 
+  // ---- token-history P2: the Usage page (/?view=usage) over the demo's synthetic history ------------------------------
+  // 30 stacked bars and the model table at three widths, keyboard tooltips, Refresh, a clean unmount through
+  // "← Dashboard", the Tokens today vital link, and no link in kiosk mode.
+  const USAGE_TRACKER = `{
+    window.__usage = { refreshTimers: new Set(), observers: new Set() };
+    const startInterval = setInterval, stopInterval = clearInterval, NativeObserver = ResizeObserver;
+    window.setInterval = (fn, ms, ...rest) => { const id = startInterval(fn, ms, ...rest); if (ms === 300000) window.__usage.refreshTimers.add(id); return id; };
+    window.clearInterval = id => { window.__usage.refreshTimers.delete(id); stopInterval(id); };
+    window.ResizeObserver = class extends NativeObserver {
+      observe(target) { if (target.closest?.('.usage-page')) window.__usage.observers.add(this); super.observe(target); }
+      disconnect() { window.__usage.observers.delete(this); super.disconnect(); }
+    };
+  }`;
+  const usageReady = `document.querySelector('.usage-page[data-phase="ready"]:not([data-busy])') && document.querySelectorAll('.usage-col').length > 0`;
+  async function checkUsage() {
+    const history = await (await fetch(hud.base + '/api/usage/history')).json();
+    assert.equal(history.daily.length, 30, 'the demo serves 30 days');
+    const { identifier } = await call('Page.addScriptToEvaluateOnNewDocument', { source: USAGE_TRACKER });
+    try {
+      for (const [width, height] of [[1440, 900], [1024, 768], [375, 812]]) {
+        const where = `usage at ${width}x${height}`;
+        const before = errors.length;
+        await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+        const previous = await evaluate('performance.timeOrigin');
+        await call('Page.navigate', { url: hud.base + '/?view=usage' });
+        await until(`performance.timeOrigin !== ${previous} && ${usageReady}`, `${where} renders`);
+        const actual = await evaluate(`(() => ({
+          bars: document.querySelectorAll('.usage-svg .usage-col').length,
+          labelled: [...document.querySelectorAll('.usage-col')].every(el => /tokens/.test(el.getAttribute('aria-label'))),
+          tabStops: document.querySelectorAll('.usage-col[tabindex="0"]').length,
+          models: document.querySelectorAll('.usage-models-t tbody tr').length,
+          badges: document.querySelectorAll('.usage-models-t tbody .chip.prov').length,
+          days: document.querySelectorAll('.usage-days-t tbody tr').length,
+          legend: document.querySelectorAll('.usage-legend li').length,
+          stats: [...document.querySelectorAll('.usage-stat .label')].map(el => el.textContent),
+          back: document.querySelector('.usage-back')?.getAttribute('href'),
+          overflow: document.documentElement.scrollWidth - innerWidth,
+        }))()`);
+        assert.equal(actual.bars, 30, `${where} draws 30 daily bars`);
+        assert.ok(actual.labelled, `${where} gives every bar an accessible name with its total`);
+        assert.equal(actual.tabStops, 1, `${where} keeps the chart to one tab stop`);
+        assert.equal(actual.models, history.models.length, `${where} lists every model`);
+        assert.equal(actual.badges, history.models.length, `${where} shows a provider badge per model`);
+        assert.equal(actual.days, 30, `${where} lists 30 days`);
+        assert.equal(actual.legend, Math.min(5, history.models.length) + (history.models.length > 5 ? 1 : 0), `${where} keys the top 5 models plus Other`);
+        assert.deepEqual(actual.stats, ['30-day total', 'Today', 'Daily average', 'Busiest day', 'Top model'], `${where} shows the summary`);
+        assert.ok(actual.back && !actual.back.includes('view='), `${where} offers the Dashboard exit`);
+        assert.ok(actual.overflow <= 0, `${where} has no horizontal page scroll (by ${actual.overflow}px)`);
+        assert.deepEqual(errors.slice(before), [], `${where} has no runtime exception`);
+        await capture('usage', width, height);
+        console.log(`pass ${where}: 30 bars, ${actual.models} model rows, no horizontal page scroll`);
+      }
+      await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      await call('Page.reload');
+      await until(usageReady, 'usage reloads at 1440');
+
+      // The keyboard reaches every bar and its tooltip.
+      await evaluate(`document.querySelector('.usage-col[tabindex="0"]').focus()`);
+      assert.equal(await evaluate(`document.activeElement.dataset.i`), '29', 'the chart tab stop starts on today');
+      await keyPress('ArrowLeft', 'ArrowLeft', 37);
+      const tip = await evaluate(`(() => ({ focused: document.activeElement.dataset.day, day: document.querySelectorAll('.usage-col')[28].dataset.day,
+        shown: !document.querySelector('.usage-tip').hidden, text: document.querySelector('.usage-tip').textContent }))()`);
+      assert.equal(tip.focused, tip.day, 'ArrowLeft moves to the day before');
+      assert.ok(tip.shown && /tokens/.test(tip.text) && /cache read/.test(tip.text), 'the focused bar shows its tooltip: ' + tip.text);
+      await keyPress('Home', 'Home', 36);
+      assert.equal(await evaluate(`document.activeElement.dataset.i`), '0', 'Home goes to the oldest day');
+      await keyPress('Escape', 'Escape', 27);
+      assert.equal(await evaluate(`document.querySelector('.usage-tip').hidden`), true, 'Escape hides the tooltip');
+
+      // Refresh keeps the frame and comes back with 30 bars.
+      await click('.usage-refresh');
+      await until(usageReady, 'Refresh finishes');
+      assert.equal(await evaluate(`document.querySelectorAll('.usage-col').length`), 30);
+      assert.deepEqual(await evaluate(`({ timers: window.__usage.refreshTimers.size, observers: window.__usage.observers.size })`),
+        { timers: 1, observers: 1 }, 'while mounted: one 5-minute refresh and one chart observer');
+
+      // "← Dashboard" unmounts cleanly.
+      await click('.usage-back');
+      await until(`!document.querySelector('.usage-page') && document.querySelector('.p-sess') && document.querySelector('.stream[data-s="live"]')`, 'Dashboard exit');
+      const left = await evaluate(`({ timers: window.__usage.refreshTimers.size, observers: window.__usage.observers.size,
+        tip: document.querySelectorAll('.usage-tip').length, sheet: document.querySelectorAll('link[href*="usage.css"]').length,
+        view: new URL(location.href).searchParams.get('view') })`);
+      assert.deepEqual(left, { timers: 0, observers: 0, tip: 0, sheet: 0, view: null }, 'leaving Usage releases its timer, observer, tooltip and stylesheet');
+      console.log('pass usage keyboard tooltip, Refresh and clean unmount');
+
+      // The Tokens today vital links to the page.
+      const link = '.p-reactor .vital-l a.vital-link';
+      assert.equal(await evaluate(`document.querySelector('${link}')?.getAttribute('href')`), '/?view=usage', 'Tokens today links to /?view=usage');
+      assert.equal(await evaluate(`document.querySelector('${link}').closest('.vital-l').textContent`), 'Tokens today', 'the vital keeps its label text');
+      const previous = await evaluate('performance.timeOrigin');
+      await click(link);
+      await until(`performance.timeOrigin !== ${previous} && ${usageReady}`, 'the vital link opens Usage');
+      assert.equal(await evaluate(`document.querySelectorAll('.usage-col').length`), 30);
+
+      // Loading, error and empty states, with the route's answers held and replaced.
+      const route = await holdRequests('*/api/usage/history*');
+      try {
+        const nextHeld = async () => {
+          for (let i = 0; i < 100; i++) { if (route.held.length) return route.held.shift(); await pause(100); }
+          assert.fail('the page asked for /api/usage/history');
+        };
+        const answer = async (status, body) => call('Fetch.fulfillRequest', { requestId: await nextHeld(), responseCode: status,
+          responseHeaders: [{ name: 'content-type', value: 'application/json; charset=utf-8' }], body: Buffer.from(JSON.stringify(body)).toString('base64') });
+        const failure = { error: 'Token history could not be read. The HUD log has the details.' };
+        await click('.usage-refresh');
+        await until(`document.querySelector('.usage-page[data-busy] .usage-refresh[aria-busy="true"]') && !document.querySelector('.usage-content').hidden`, 'a refresh keeps the frame while it waits');
+        await answer(500, failure);
+        await until(`!document.querySelector('.usage-error').hidden && !document.querySelector('.usage-page[data-busy]')`, 'a failed refresh shows its error');
+        assert.ok(await evaluate(`/Could not refresh: Token history could not be read/.test(document.querySelector('.usage-error').textContent)
+          && document.querySelectorAll('.usage-col').length === 30 && document.querySelector('.usage-page').dataset.phase === 'ready'`), 'a failed refresh keeps the last numbers');
+        await call('Page.reload');
+        await until(`document.querySelector('.usage-page[data-phase="loading"]') && /Loading the last 30 days/.test(document.querySelector('.usage-state').textContent)`, 'the first fetch shows the loading state');
+        await answer(500, failure);
+        await until(`document.querySelector('.usage-page[data-phase="error"]') && !document.querySelector('.usage-error').hidden`, 'a failed first fetch shows the error state');
+        assert.ok(await evaluate(`document.querySelector('.usage-content').hidden && !!document.querySelector('.usage-error button')`), 'the error state offers Try again');
+        await click('.usage-error button');
+        const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+        await answer(200, { ...history, sources: { claude: { files: 0, readable: true }, codex: { files: 0, readable: false } }, totals: zero, models: [],
+          daily: history.daily.map(day => ({ day: day.day, tokens: zero, byModel: {} })) });
+        await until(`document.querySelector('.usage-page[data-phase="empty"]')`, 'no usage shows the empty state');
+        assert.deepEqual(await evaluate(`({ state: document.querySelector('.usage-state').textContent, note: document.querySelector('.usage-notes').textContent,
+          error: document.querySelector('.usage-error').hidden, content: document.querySelector('.usage-content').hidden })`),
+        { state: 'No token usage in the last 30 days.', note: 'No data from Codex: its folder could not be read, so it adds nothing here.', error: true, content: true },
+        'an unreadable source is a note, not an error');
+      } finally {
+        await route.release();
+      }
+      console.log('pass usage loading, error, failed refresh, empty and unreadable-source states');
+    } finally {
+      await call('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    }
+    // Kiosk mode never links to it.
+    await openHud('/?kiosk');
+    assert.deepEqual(await evaluate(`({ link: !!document.querySelector('.vital-l a'), label: [...document.querySelectorAll('.vital-l')].some(el => el.textContent === 'Tokens today') })`),
+      { link: false, label: true }, 'kiosk shows Tokens today without a link');
+    console.log('pass usage vital link opens /?view=usage, and kiosk has no link');
+  }
+
   // ---- operator cockpit P7: route, lazy loading, fallback and navigation ------------------------------------------------
   // Everything below runs against the demo HUD above. `requests` is the CDP network log, cleared per scenario.
   const COCKPIT_ASSETS = /\/assets\/(views\/cockpit|cockpit\/|inspector\/|vendor\/|styles\/cockpit|components\/inspector-slot)|\/api\/operator/;
@@ -1022,7 +1172,7 @@ try {
       await until(`document.querySelector('.cockpit').hudScene?.getMode() !== 'loading'`, 'the last scene settles');
       assert.equal(await evaluate(`document.querySelectorAll('.cockpit').length`), 1, `enter, leave, enter before ${label} resolves mounts one cockpit`);
       const mode = await sceneMode();
-      assert.equal(await evaluate(`document.querySelectorAll('canvas').length`), mode === '3d' ? 1 : 0);
+      assert.equal(await evaluate(`document.querySelectorAll('canvas.cs-gl').length`), mode === '3d' ? 1 : 0);
       assert.equal(await evaluate(`window.__contexts.filter(context => !context.isContextLost()).length`), mode === '3d' ? 1 : 0, 'one live context');
       // Leaving while an import is pending also leaves nothing behind.
       await click('.cockpit .cp-exit');
@@ -1058,6 +1208,13 @@ try {
       assert.ok(rows > 0, `${name}: the list has rows`);
       const row = await evaluate(`(() => { const r = document.querySelector('.cs-row, .cp-pre-row').getBoundingClientRect(); return r.height; })()`);
       assert.ok(row >= 44, `${name}: rows are at least 44 px tall (${row})`);
+      if (expectation.vitals) {
+        await click('[data-drawer=vitals]');
+        await until(`document.querySelector('.cp-drawer:not([hidden]) .vitals .vital') && document.querySelector('.cp-drawer .reactor')`, `${name}: Vitals opens the drawer`);
+        assert.equal(await evaluate(`document.querySelectorAll('.cp-drawer .vitals .vital').length >= 5 && !document.querySelector('.cs-readout:not([hidden])')`), true, `${name}: the drawer has the old content and no hub readout is shown`);
+        await keyPress('Escape', 'Escape', 27);
+        await until(`document.querySelector('.cp-drawer').hidden`, `${name}: Escape closes the drawer`);
+      }
       await click(`.cs-row, .cp-pre-row`);
       await until(`document.querySelector('.cp-insp .insp, .insp-host .insp')`, `${name}: selecting a row opens the inspector`);
       await click('.cockpit .cp-exit');
@@ -1073,10 +1230,10 @@ try {
     };
     const noGl = await call('Page.addScriptToEvaluateOnNewDocument', { source: NO_WEBGL });
     const a = await exercise('WebGL unavailable', async () => async () => {},
-      { ready: `document.querySelector('.cockpit')?.hudScene?.getMode() === 'fallback' && document.querySelector('.cockpit-scene[data-mode="fallback"] .cs-row')`, what: 'the scene shows its list' });
+      { ready: `document.querySelector('.cockpit')?.hudScene?.getMode() === 'fallback' && document.querySelector('.cockpit-scene[data-mode="fallback"] .cs-row')`, what: 'the scene shows its list', vitals: true });
     await call('Page.removeScriptToEvaluateOnNewDocument', { identifier: noGl.identifier });
     const b = await exercise('vendor file missing', () => failRequests(['*/assets/vendor/three/*']),
-      { ready: `document.querySelector('.cockpit')?.hudScene?.getMode() === 'fallback' && document.querySelector('.cs-row')`, what: 'the scene shows its list' });
+      { ready: `document.querySelector('.cockpit')?.hudScene?.getMode() === 'fallback' && document.querySelector('.cs-row')`, what: 'the scene shows its list', vitals: true });
     const c = await exercise('scene module missing', () => failRequests(['*/assets/cockpit/scene.mjs*']),
       { ready: `document.querySelector('.cockpit .cp-scene .cp-pre-row')`, what: 'the page falls back to the plain list' });
     const d = await exercise('cockpit page module missing', () => failRequests(['*/assets/views/cockpit-page.mjs*']),
@@ -1117,6 +1274,12 @@ try {
     await click('.insp-back');
     await until(`!document.querySelector('.cp-insp .insp')`, 'Back to map closes the sheet');
     assert.equal(await evaluate(`document.activeElement?.classList.contains('cs-list')`), true, 'focus returns to the list');
+    // P2-04: at narrow widths the Vitals button still opens the drawer with its old content.
+    await click('[data-drawer=vitals]');
+    await until(`document.querySelector('.cp-drawer:not([hidden]) .vitals .vital')`, 'Vitals opens the drawer at 390 px');
+    assert.equal(await evaluate(`document.querySelectorAll('.cp-drawer .vitals .vital').length >= 5 && !!document.querySelector('.cp-drawer .reactor')`), true, 'the narrow drawer has the old vitals content');
+    await keyPress('Escape', 'Escape', 27);
+    await until(`document.querySelector('.cp-drawer').hidden`, 'Escape closes the narrow vitals drawer');
     // Widening tries WebGL for the first time, with the list still available on a GPU-less browser.
     await call('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
     await until(`document.querySelector('.cockpit').dataset.narrow === 'false' &&
@@ -1218,8 +1381,19 @@ try {
     await pause(500);
     assert.deepEqual(await evaluate(scan), [], 'discreet: no identifying text, attribute, title or URL in the cockpit');
     await click('[data-drawer=vitals]');
-    await until(`document.querySelector('.cp-drawer[aria-label="Vitals"]:not([hidden]) .vitals, .cp-drawer:not([hidden]) .vitals')`, 'the vitals drawer opens while discreet');
-    assert.deepEqual(await evaluate(scan), [], 'discreet vitals drawer shows no names');
+    if (await sceneMode() === '3d') {
+      // P2-04 (V9): in 3D the Vitals button focuses the hub readout; satellites stay hidden while discreet.
+      await until(`document.querySelector('.cockpit').hudScene.hubFocused() && document.querySelector('.cs-readout[data-expanded="true"]:not([hidden])')`, 'the Vitals button focuses the hub readout while discreet');
+      assert.equal(await evaluate(`document.querySelector('[data-drawer=vitals]').getAttribute('aria-expanded')`), 'true', 'the Vitals button reports the expanded readout');
+      assert.equal(await evaluate(`document.querySelector('.cockpit').hudScene.stats().gfx.satellites.visible`), false, 'discreet hides the satellites');
+      assert.equal(await evaluate(`document.querySelector('.cockpit').hudScene.vitals().outside`), false, 'discreet leaves the outside sources out of the readout');
+      assert.deepEqual(await evaluate(scan), [], 'discreet hub readout shows no names');
+      await click('[data-drawer=vitals]');
+      await until(`!document.querySelector('.cockpit').hudScene.hubFocused() && document.querySelector('.cs-readout')?.dataset.expanded === 'false'`, 'pressing Vitals again restores the view');
+    } else {
+      await until(`document.querySelector('.cp-drawer[aria-label="Vitals"]:not([hidden]) .vitals, .cp-drawer:not([hidden]) .vitals')`, 'the vitals drawer opens while discreet');
+      assert.deepEqual(await evaluate(scan), [], 'discreet vitals drawer shows no names');
+    }
     assert.equal(await evaluate(`getComputedStyle(document.querySelector('[data-drawer=plans]')).display`), 'none', 'Plans is not offered while discreet');
     await capture('cockpit-discreet', 1440, 900);
     // New events keep arriving while discreet: scan again after the demo has moved.
@@ -1413,11 +1587,31 @@ try {
       const lastFeed = await evaluate(`document.querySelector('.cp-feed-t').textContent`);
       assert.equal(lastFeed, dash.lastFeed, `${width}px: the newest event matches the dashboard feed`);
       await keyPress('Escape', 'Escape', 27);
-      // Vitals drawer.
+      // Vitals: the hub readout in 3D (P2-04), the drawer without WebGL and at narrow widths.
       await click('[data-drawer=vitals]');
-      await until(`document.querySelector('.cp-drawer .vitals')`, 'vitals drawer');
-      await capture('coverage-cockpit-vitals', width, height);
-      await keyPress('Escape', 'Escape', 27);
+      if (await sceneMode() === '3d') {
+        await until(`document.querySelector('.cockpit').hudScene.hubFocused() && document.querySelector('.cs-readout[data-expanded="true"]:not([hidden])')`, 'the Vitals button focuses the hub');
+        const same = await evaluate(`(async () => {
+          const { createVitalsComponents } = await import('/assets/components/vitals.mjs');
+          const odo = () => { const el = document.createElement('span'); return { el, set(v) { el.textContent = v; } }; };
+          const comp = createVitalsComponents({ now: () => Date.now(), odo }).vitals();
+          comp.update(window.__frozen.snapshot);
+          const cell = label => [...comp.el.querySelectorAll('.vital')].find(e => e.querySelector('.vital-l')?.textContent === label)?.querySelector('.vital-n').textContent;
+          const mv = [...comp.el.querySelectorAll('.acct .mv')].map(e => e.textContent);
+          const acct = !comp.el.querySelector('.acct-v').hidden;
+          const r = document.querySelector('.cockpit').hudScene.vitals();
+          return { drawer: { tokens: cell('Tokens today'), plans: cell('Plans'), five: acct ? mv[0] ?? null : null, week: acct ? mv[1] ?? null : null },
+            readout: { tokens: r.tokens?.value, plans: r.plans?.value, five: acct ? r.five?.value ?? null : null, week: acct ? r.week?.value ?? null : null } };
+        })()`, { awaitPromise: true });
+        assert.deepEqual(same.readout, same.drawer, `${width}px: the hub readout shows the drawer's Tokens today, Plans and limits`);
+        await capture('coverage-cockpit-vitals', width, height);
+        await click('[data-drawer=vitals]');
+        await until(`!document.querySelector('.cockpit').hudScene.hubFocused()`, 'pressing Vitals again restores the view');
+      } else {
+        await until(`document.querySelector('.cp-drawer .vitals')`, 'vitals drawer');
+        await capture('coverage-cockpit-vitals', width, height);
+        await keyPress('Escape', 'Escape', 27);
+      }
       await capture('coverage-cockpit', width, height);
       // Connection: last-known state and an explicit reconnect state, in both surfaces.
       await evaluate(`window.__frozen.receiver.error(false)`);
@@ -1538,7 +1732,7 @@ try {
     }
     await until(`document.querySelector('.cp-insp .insp')`, 'clicking a node opens the inspector');
     assert.equal(await evaluate(`document.querySelector('.cp-insp .insp').dataset.entityKey`), picked.key, 'the click selected the entity it hit');
-    assert.equal(await evaluate(`document.querySelectorAll('canvas').length`), 1);
+    assert.equal(await evaluate(`document.querySelectorAll('canvas.cs-gl').length`), 1);
     await capture('cockpit-scene', 1440, 900);
     realScene = `${info.renderer || 'unnamed renderer'}; frames ${info.frames}, draw calls ${info.calls}, idle frames ${idleAfter - idleBefore}`;
     await keyPress('Escape', 'Escape', 27);
@@ -1669,6 +1863,10 @@ try {
     await checkActivityFrames();
     await checkActivityLiveFallback();
     await checkMountCycles();
+  }
+  if (!only || only === 'usage') {
+    await checkUsage();
+    await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await checkCockpitColdEntry();

@@ -179,7 +179,13 @@ export function createRuntime(createEngine, { operator: operatorOptions = {} } =
 
   return {
     start,
-    source: { readSnapshot: publisher.readSnapshot, subscribeUpdates: publisher.subscribeUpdates, close },
+    source: {
+      readSnapshot: publisher.readSnapshot, subscribeUpdates: publisher.subscribeUpdates, close,
+      // On-demand token history (token-history P1): outside the snapshot and SSE, never read at startup.
+      ...(engine.readUsageHistory && {
+        readUsageHistory: () => closing ? Promise.reject(new Error('HUD is closing')) : engine.readUsageHistory(),
+      }),
+    },
     writer: {
       ingestHook: value => queue(engine.ingestHook, value),
       ...(engine.reportUsage && { reportUsage: value => queue(engine.reportUsage, value) }),

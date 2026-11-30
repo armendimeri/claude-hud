@@ -3,18 +3,13 @@ import path from 'node:path';
 import { addDay, addPulse, dayKey, minuteOf, num, startOfDay, zero } from '../domain/models.mjs';
 import { isObj, oneLine, runsInBackground, str, truncate } from '../domain/tools.mjs';
 import { ENDED_KEEP_MS } from '../domain/sessions.mjs';
+import { codexTokens } from './transcript-rules.mjs';
 
 export function createCodexRollouts({ directories, lifetime, reader, redact, summarizeTool,
   onSession, onCwd, onActivity, onStatus, onTool, onToolDone, onIdle, onChange }) {
   const codexId = id => `codex:${id}`;
   let codexScanning = false, codexLastScan = 0;
   const codexMonitoring = { readable: false, error: null };
-
-  function codexTokens(u) {
-    const cached = Math.min(num(u.cached_input_tokens), num(u.input_tokens));
-    const written = Math.min(num(u.cache_write_input_tokens), num(u.input_tokens) - cached);
-    return { input: num(u.input_tokens) - cached - written, output: num(u.output_tokens), cacheRead: cached, cacheWrite: written };
-  }
 
   function codexUsage(info, usage, latest, window, ts) {
     if (num(window)) info.contextWindow = window;

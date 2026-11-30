@@ -4,6 +4,7 @@ import { createSessionList } from './components/sessions.mjs';
 import { activity } from './views/activity.mjs';
 import { cards } from './views/cards.mjs';
 import { network } from './views/network.mjs';
+import { usage } from './views/usage.mjs';
 
 const cockpit = {
   key: 'cockpit',
@@ -56,4 +57,4 @@ const cockpit = {
   },
 };
 
-export const viewRegistry = new Map([cards, network, activity, cockpit].map(view => [view.key, view]));
+export const viewRegistry = new Map([cards, network, activity, cockpit, usage].map(view => [view.key, view]));

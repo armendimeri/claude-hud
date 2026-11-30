@@ -1,23 +1,12 @@
 import { h } from './dom.mjs';
 import { entityKey, findEntityElement } from './entity-key.mjs';
+import { createOperatorClient } from '../inspector/client.mjs';
 
 const PANEL_URL = '../inspector/panel.mjs';
 const STYLES = [
   new URL('../inspector/inspector.css', import.meta.url).href,
   new URL('../styles/cockpit.css', import.meta.url).href,
 ];
-
-/**
- * The client the inspector gets until P7-01 binds a real private transport. It answers every private read with
- * "unavailable" locally, so opening an inspector never makes a network request.
- */
-export const publicOnlyClient = Object.freeze({
-  history: () => Promise.reject({ code: 'unavailable', message: 'Conversation history is not connected in this view.' }),
-  capabilities: () => Promise.resolve({ epoch: 'public', revision: 'public', actionWindow: null, available: [],
-    activeTurnId: null, pending: [], reason: 'observed_only' }),
-  submit: () => Promise.reject({ code: 'unavailable', message: 'Follow-ups are not available in this view.' }),
-  receipt: () => Promise.reject({ code: 'unavailable', message: 'No delivery to check.' }),
-});
 
 /**
  * One shared session inspector for the active page. Cards, rows, pinned cards and the cockpit all call open() with
@@ -30,8 +19,8 @@ export const publicOnlyClient = Object.freeze({
  *
  * A late import, or one that finishes after close(), is discarded by a generation check.
  */
-export function createInspectorSlot({ store, client = publicOnlyClient, discreet, signal = null, load = () => import(PANEL_URL) }) {
-  let generation = 0, mounted = null, mountedHost = null, current = null, links = null;
+export function createInspectorSlot({ store, client, discreet, signal = null, load = () => import(PANEL_URL) }) {
+  let generation = 0, mounted = null, mountedHost = null, current = null, links = null, kit = null;
 
   function addStyles() {
     if (links) return;
@@ -42,21 +31,29 @@ export function createInspectorSlot({ store, client = publicOnlyClient, discreet
     for (const link of links || []) link.remove();
     links = null;
   }
+  // The card components the overview reuses (now line, meters, subagent rows) live as long as one mounted panel.
+  function closeKit() { kit?.close(); kit = null; }
   function teardown({ keepStyles = false } = {}) {
     generation++;
     const panel = mounted;
     mounted = null; mountedHost = null; current = null;
     panel?.close();
+    closeKit();
     if (!keepStyles) removeStyles();
   }
 
-  async function open(selection, { host, opener = null, onClose = () => {}, focusFallback = null } = {}) {
+  // The focus ring on the panel title is for keyboard opens only (inspector-ux H8): the control that opened it still
+  // has focus here, and `:focus-visible` says whether that focus came from the keyboard.
+  const openedByOf = el => { try { return el?.matches?.(':focus-visible') ? 'keyboard' : 'pointer'; } catch { return 'pointer'; } };
+
+  async function open(selection, { host, opener = null, onClose = () => {}, focusFallback = null, onWidth } = {}) {
     if (!selection || !host || signal?.aborted) return;
     if (discreet?.get()) return;
     const key = entityKey(selection.sessionId, selection.agentId);
+    const openedBy = openedByOf(opener || document.activeElement);
     if (mounted && mountedHost === host) {
       current = { selection, key };
-      mounted.select(selection);
+      mounted.select(selection, { openedBy });
       return;
     }
     if (mounted) teardown({ keepStyles: true });
@@ -74,8 +71,10 @@ export function createInspectorSlot({ store, client = publicOnlyClient, discreet
     if (mine !== generation || signal?.aborted || discreet?.get() || !host.isConnected) return;
     const target = current.selection;
     mountedHost = host;
+    closeKit();
+    kit = module.createOverviewComponents?.({ now: store.getServerTime }) ?? null;
     mounted = module.mountInspector(host, {
-      selection: target, store, client, signal,
+      selection: target, store, client: client ?? createOperatorClient(), signal, openedBy, onWidth, components: kit?.components,
       getDiscreet: discreet?.get, subscribeDiscreet: discreet?.subscribe,
       restoreFocus(selected) {
         // The control that opened the inspector first; if its row was rebuilt, the row for the same entity; otherwise
@@ -88,6 +87,7 @@ export function createInspectorSlot({ store, client = publicOnlyClient, discreet
       onClose(info) {
         if (mine !== generation) return;
         mounted = null; mountedHost = null; current = null;
+        closeKit();
         removeStyles();
         onClose(info);
       },

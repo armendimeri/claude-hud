@@ -6,6 +6,7 @@ import { fmtClock } from '../components/format.mjs';
 import { createLifetime } from '../components/lifetime.mjs';
 import { createPlanPanel } from '../components/plan-panel.mjs';
 import { createSessionList } from '../components/sessions.mjs';
+import { prefs } from '../components/preferences.mjs';
 import { glyph, icon } from '../components/status.mjs';
 import { createTiming } from '../components/timing.mjs';
 import { createTooltip } from '../components/tooltip.mjs';
@@ -16,6 +17,7 @@ const SCENE_URL = '../cockpit/scene.mjs';
 const SCENE_CSS = new URL('../cockpit/scene.css', import.meta.url).href;
 const NARROW = '(max-width: 599px)';
 const INSPECTOR_WIDTH = 400;
+const INSPECTOR_WIDE = 640;       // the Wide toggle (inspector-ux D4); the panel remembers it in prefs.inspWidth
 const MAP_MIN_BESIDE = 640;
 const THREE = () => import('../vendor/three/three.module.min.js');
 
@@ -26,7 +28,8 @@ const THREE = () => import('../vendor/three/three.module.min.js');
  *   - the 3D scene (../cockpit/scene.mjs, imported here on demand), or its list when 3D is unavailable or the
  *     viewport is narrow,
  *   - the shared inspector, hosted at the right of the scene (side), over it (overlay) or as a sheet (narrow),
- *   - the bottom strip with the last completion, and drawers for the feed, plans and vitals.
+ *   - the bottom strip with the last completion, and drawers for the feed, plans and vitals (in 3D the Vitals button
+ *     focuses the hub readout instead; the drawer is the fallback).
  * It reads the page's one store and the page's effects; it opens no stream and no private request.
  */
 export function mountCockpitPage(element, { store, actions, motion, discreet, effects, signal }) {
@@ -43,6 +46,7 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
 
   // ---- selection (one tuple, shared by the scene, the attention row and the inspector) -----------------------------
   let selection = null;
+  let inspWidth = prefs.get('inspWidth', 'normal') === 'wide' ? 'wide' : 'normal';
   const selectionListeners = new Set();
   function setSelection(next) {
     selection = next ? { sessionId: next.sessionId, agentId: next.agentId ?? null } : null;
@@ -84,8 +88,11 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   const connection = h('span', { class: 'cp-conn label', role: 'status' }, h('span', { class: 'stream-dot' }), h('span', { class: 'cp-conn-w' }));
   const plansButton = h('button', { class: 'btn cp-tool', type: 'button', 'data-drawer': 'plans', 'aria-label': 'Plans', 'aria-expanded': 'false', 'aria-controls': 'cp-drawer' }, icon('plan'), h('span', { text: 'Plans' }));
   const vitalsButton = h('button', { class: 'btn cp-tool', type: 'button', 'data-drawer': 'vitals', 'aria-label': 'Vitals', 'aria-expanded': 'false', 'aria-controls': 'cp-drawer' }, icon('effects'), h('span', { text: 'Vitals' }));
+  const effectsButton = h('button', { class: 'btn cp-tool cp-effects', type: 'button', 'aria-label': 'Effects', 'aria-pressed': String(motion.fx) }, icon('effects'), h('span', { text: 'Effects' }));
+  lifetime.listen(effectsButton, 'click', () => motion.setFx(!motion.fx));
+  lifetime.onClose(motion.on(() => setAttr(effectsButton, 'aria-pressed', String(motion.fx))));
   const discreetButton = h('button', { class: 'btn cp-tool cp-discreet', type: 'button', 'aria-label': 'Discreet display', 'aria-pressed': 'false' }, icon('eye'), h('span', { text: 'Discreet' }));
-  const bar = h('header', { class: 'cp-bar' }, exit, heading, scope, counts, connection, plansButton, vitalsButton, discreetButton);
+  const bar = h('header', { class: 'cp-bar' }, exit, heading, scope, counts, connection, plansButton, vitalsButton, effectsButton, discreetButton);
 
   const reconnectText = h('span', { class: 'cp-recon-t' });
   const reconnectRetry = h('button', { class: 'btn', type: 'button', text: 'Retry now', hidden: true, on: { click: () => store.reconnect() } });
@@ -133,6 +140,7 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
     if (closed || lifetime.signal.aborted || !sceneHost.isConnected) return;
     scene = module.mountScene(sceneHost, { store, actions: sceneActions, motion, signal: lifetime.signal, loadThree });
     lifetime.onClose(scene);
+    if (scene.onHubFocus) lifetime.onClose(scene.onHubFocus(syncVitalsButton));
   }, () => {
     if (closed) return;
     narrowNote.hidden = false;
@@ -358,15 +366,32 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
     layoutInspector();
   }
   lifetime.listen(plansButton, 'click', () => openDrawer('plans', plansButton));
-  lifetime.listen(vitalsButton, 'click', () => openDrawer('vitals', vitalsButton));
+  // V9: in 3D the Vitals button focuses the hub and expands its readout; pressing it again (or Reset view) restores the
+  // view. Without WebGL, with the vendor missing and at narrow widths it opens the drawer, as before.
+  const hubMode = () => !narrow.matches && scene?.getMode?.() === '3d' && typeof scene.focusHub === 'function';
+  function syncVitalsButton(on) {
+    if (drawerKind === 'vitals') return;
+    setAttr(vitalsButton, 'aria-controls', on ? scene.root.querySelector('.cs-readout')?.id || 'cp-drawer' : 'cp-drawer');
+    setAttr(vitalsButton, 'aria-expanded', String(!!on));
+  }
+  function toggleVitals() {
+    if (!hubMode()) { openDrawer('vitals', vitalsButton); return; }
+    if (drawerKind === 'vitals') closeDrawer({ focus: false });
+    scene.focusHub(!scene.hubFocused());
+  }
+  lifetime.listen(vitalsButton, 'click', toggleVitals);
   lifetime.listen(feedButton, 'click', () => openDrawer('feed', feedButton));
 
   // ---- inspector placement --------------------------------------------------------------------------------------------
+  // The panel announces its width (Wide toggle); the page re-places it.
+  lifetime.listen(inspHost, 'inspwidth', event => { inspWidth = event.detail?.width === 'wide' ? 'wide' : 'normal'; layoutInspector(); });
   function layoutInspector() {
     const width = main.clientWidth || window.innerWidth;
     let mode = 'none';
-    if (selection) mode = narrow.matches ? 'sheet' : width - INSPECTOR_WIDTH - 16 >= MAP_MIN_BESIDE ? 'side' : 'overlay';
+    const panel = inspWidth === 'wide' ? INSPECTOR_WIDE : INSPECTOR_WIDTH;
+    if (selection) mode = narrow.matches ? 'sheet' : width - panel - 16 >= MAP_MIN_BESIDE ? 'side' : 'overlay';
     if (main.dataset.insp !== mode) main.dataset.insp = mode;
+    if (main.dataset.width !== inspWidth) main.dataset.width = inspWidth;
     main.dataset.drawer = drawerKind || 'none';
   }
   lifetime.observeResize(main, layoutInspector);
@@ -440,6 +465,7 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   function clearProject() {
     if (closeExitSheet(true)) return;
     if (closeDrawer()) return;
+    if (scene?.hubFocused?.()) { scene.focusHub(false); vitalsButton.focus({ preventScroll: true }); return; }
     actions.setProject(null);
   }
   lifetime.listen(exitSheet, 'keydown', event => {

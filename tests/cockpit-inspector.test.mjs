@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createInspectorController, draftKey, historyStatus, keyOf, mergeRows, questionComplete, reasonText } from '../src/web/inspector/state.mjs';
+import { answerWhere, folderLabel } from '../src/web/inspector/overview.mjs';
 import { child, parent, selectionKey, sibling } from './fixtures/cockpit/public.mjs';
 import { canaries, capabilities, commands, createFixtureClient, errors, histories, historyPages, receipts } from './fixtures/cockpit/private.mjs';
 
@@ -214,6 +215,51 @@ test('close aborts reads and drops every private row, draft and receipt; late re
   assert.equal(c.selection, null, 'a closed controller stays closed');
 });
 
+test('hide: back to the gate for this entity, reads aborted, private state dropped, a delivery in flight is not cancelled', async () => {
+  const gate = deferred();
+  const { c, calls } = controllerWith({
+    getCapabilities: async () => capabilities.idle,
+    submit: async (s, command) => { await gate.promise; return { ...receipts.acknowledged, actionId: command.actionId }; },
+  });
+  c.hide();
+  assert.equal(c.opened, false, 'hide before open is a no-op');
+  c.select(parent); await c.open();
+  assert.equal(c.opened, true);
+  c.setDraft(null, null, 'prompt', canaries.draft);
+  const sending = c.submit({ ...commands.answer, kind: 'prompt', requestId: null, payload: { text: 'hi' } }, { label: 'Message' });
+  const generation = c.generation;
+  c.hide();
+  assert.equal(c.opened, false);
+  assert.equal(c.closed, false, 'hide is not close: the controller keeps serving the entity');
+  assert.equal(c.key, keyOf(parent), 'the selection stays');
+  assert.ok(c.generation > generation, 'reads are invalidated');
+  assert.equal(calls.filter(x => x.m !== 'submit').every(x => x.o.signal.aborted), true, 'every read was aborted');
+  const dump = JSON.stringify({ h: c.history(), caps: c.caps(), d: [...c.drafts] });
+  for (const marker of Object.values(canaries)) assert.ok(!dump.includes(marker), 'no private text after hide');
+  assert.equal(c.drafts.size, 0);
+  assert.equal(calls.find(x => x.m === 'submit').o.signal.aborted, false, 'the delivery in flight is not aborted');
+  assert.equal(c.deliveries()[0].status, 'pending', 'an unsettled delivery is kept so a hidden panel cannot double-send');
+  const reads = calls.length;
+  await c.refresh(); await c.loadNewer();
+  assert.equal(calls.length, reads, 'no private read while hidden');
+  gate.resolve(); await sending;
+  assert.equal(c.deliveries()[0].status, 'acknowledged');
+  await c.open();
+  assert.equal(c.history().status, 'ready', 'opening again reads again');
+  assert.equal(calls.filter(x => x.m === 'history').length, 2);
+});
+
+test('hide drops settled delivery rows and the entity drafts', async () => {
+  const { c } = controllerWith({ getCapabilities: async () => capabilities.question, submit: async (s, command) => ({ ...receipts.acknowledged, actionId: command.actionId }) });
+  c.select(parent); await c.open();
+  await c.submit(commands.answer, { label: 'Answer' });
+  c.setDraft(null, null, 'prompt', 'mine');
+  assert.equal(c.deliveries().length, 1);
+  c.hide();
+  assert.deepEqual(c.deliveries(), [], 'a settled receipt is not kept');
+  assert.equal(c.getDraft(null, null, 'prompt'), undefined);
+});
+
 test('question completeness honours min and max choices and free text', () => {
   const q = { minChoices: 1, maxChoices: 1, allowText: false };
   assert.equal(questionComplete(q, undefined), false);
@@ -227,6 +273,21 @@ test('question completeness honours min and max choices and free text', () => {
   assert.match(reasonText(null), /observed only/);
 });
 
+// inspector-ux P3: the overview's two pure rules (D3 where to answer, H7 the last two folder parts).
+test('overview: where to answer follows the entrypoint (D3)', () => {
+  assert.equal(answerWhere('claude-vscode'), 'Answer in VS Code');
+  assert.equal(answerWhere('CLAUDE-VSCODE'), 'Answer in VS Code');
+  for (const other of ['cli', 'sdk-cli', 'codex_cli_rs', '', null, undefined]) assert.equal(answerWhere(other), "Answer in the session's terminal");
+});
+test('overview: the folder shows its last two parts with either separator (H7)', () => {
+  assert.equal(folderLabel('C:\\Users\\dev\\src\\ledger\\export'), '…/ledger/export');
+  assert.equal(folderLabel('/home/dev/ledger/export/'), '…/ledger/export');
+  assert.equal(folderLabel('/fixture/Ledger'), 'fixture/Ledger');
+  assert.equal(folderLabel('/fixture'), 'fixture');
+  assert.equal(folderLabel(''), '');
+  assert.equal(folderLabel(null), '');
+});
+
 // The DOM behaviour (rendering, focus, scroll, keyboard, sheet) runs in headless Edge against the same fixtures.
 const runner = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/web/inspector/harness/run.mjs');
 const hasEdge = process.env.EDGE ? existsSync(process.env.EDGE)
@@ -237,5 +298,8 @@ test('inspector DOM scenarios pass in headless Edge', { skip: hasEdge ? false : 
   const failed = report.results.filter(r => !r.pass);
   assert.deepEqual(failed.map(r => `${r.scenario}: ${r.name} ${r.detail}`), []);
   assert.deepEqual(report.exceptions, []);
-  assert.ok(report.total >= 90, `ran ${report.total} checks`);
+  assert.ok(report.total >= 200, `ran ${report.total} checks`);
+  // inspector-ux P3: the overview scenarios (attention strip, facts, 10-tick layout, subagent links, states, fold, fallback) all ran.
+  const ran = new Set(report.results.map(r => r.scenario));
+  for (const name of ['overviewAttention', 'overviewFacts', 'overviewShift', 'overviewSubagents', 'overviewStates', 'overviewFold', 'overviewFallback']) assert.ok(ran.has(name), `scenario ${name} ran`);
 });

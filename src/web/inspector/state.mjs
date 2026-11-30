@@ -51,41 +51,103 @@ export function historyStatus(rows, gap) {
   return rows.length ? 'ready' : 'empty';
 }
 
-const blankHistory = () => ({ status: 'idle', rows: [], before: null, after: null, gap: null, error: null, older: 'idle', newer: 'idle' });
+const MAX_ROWS = 200;
+const CATCH_UP_MS = 5000;
+const MAX_BACKOFF_MS = 60000;
+const blankHistory = () => ({ status: 'idle', rows: [], before: null, after: null, gap: null, error: null,
+  older: 'idle', newer: 'idle', olderError: null, newerError: null, detached: false, earlierEvicted: false });
 const blankCaps = () => ({ status: 'idle', data: null, error: null });
 
-export function createInspectorController({ client, signal, onChange = () => {} }) {
+export function createInspectorController({ client, signal, onChange = () => {}, catchUpMs = 0 }) {
   let generation = 0;
   let selection = null;
   let key = null;
   let controller = null;           // abort for the current selection's reads
   let opened = false;              // conversation / interaction explicitly opened in this panel
   let closed = false;
+  let visible = true;
+  let pairing = null;
+  let catchUpTimer = null;
+  let failures = 0;
+  let nextCatchUp = 0;
   const history = new Map();       // entity key -> history state (current selection only is kept)
   const caps = new Map();
   const drafts = new Map();        // draftKey -> value
   const deliveries = new Map();    // entity key -> [{actionId, kind, requestId, status, message}]
   const notices = [];
-  const inflight = { history: null, newer: null, older: null, caps: null };
-  const changed = () => { if (!closed) onChange(); };
+  const inflight = { history: null, newer: null, older: null, caps: null, pair: null };
+  const changed = () => { if (!closed) { onChange(); armCatchUp(); } };
 
   function ensure() {
     if (!history.has(key)) history.set(key, blankHistory());
     if (!caps.has(key)) caps.set(key, blankCaps());
     return { h: history.get(key), c: caps.get(key) };
   }
+  function clearCatchUp() {
+    clearTimeout(catchUpTimer);
+    catchUpTimer = null;
+  }
+  function canRead() { return !closed && visible && opened && selection && !pairing; }
+  function armCatchUp() {
+    if (!catchUpMs || !canRead() || catchUpTimer !== null || inflight.newer || inflight.older) return;
+    const { h } = ensure();
+    if (!h.after || h.gap?.stale) return;
+    catchUpTimer = setTimeout(() => {
+      catchUpTimer = null;
+      loadNewer();
+    }, Math.max(catchUpMs, nextCatchUp - Date.now()));
+  }
+  function invalidateReads() {
+    clearCatchUp();
+    controller?.abort();
+    generation += 1;
+    controller = new AbortController();
+    for (const slot of Object.keys(inflight)) inflight[slot] = null;
+  }
+  function resetBackoff() { failures = 0; nextCatchUp = 0; }
+
+  function requirePair(error) {
+    if (!client.pair || !['not_paired', 'pairing_expired'].includes(error.code)) return false;
+    pairing = { expired: error.code === 'pairing_expired', pending: false, error: null };
+    invalidateReads();
+    history.clear(); caps.clear(); drafts.clear(); deliveries.clear(); notices.length = 0;
+    return true;
+  }
+  function stale(h) {
+    h.before = h.after = null;
+    h.olderError = h.newerError = null;
+    h.gap = { records: 0, reasons: {}, stale: true };
+    h.status = 'partial';
+    clearCatchUp();
+  }
+  function applyPage(h, page, mode) {
+    const rows = mergeRows(h.rows, page, mode);
+    h.rows = rows.length <= MAX_ROWS ? rows : mode === 'older' ? rows.slice(0, MAX_ROWS) : rows.slice(-MAX_ROWS);
+    if (mode !== 'newer') h.before = page.before ?? null;
+    if (mode !== 'older') h.after = page.after ?? null;
+    if (rows.length > MAX_ROWS) {
+      // Cursors bound the loaded window. Once trimming removes a boundary, reload before using that direction again.
+      if (mode === 'older') { h.detached = true; h.after = null; }
+      else { h.earlierEvicted = true; h.before = null; }
+    }
+    if (mode === 'replace' || page.gap) h.gap = page.gap ?? null;
+    h.status = historyStatus(h.rows, h.gap);
+  }
   /** Run one read for the current selection. A response is applied only if its generation is still current. */
   async function guarded(slot, run, apply, fail) {
     if (inflight[slot]) return inflight[slot];
     const gen = generation, ctl = controller, at = key;
+    let work;
+    try { work = run(ctl.signal); } catch (error) { work = Promise.reject(error); }
     const promise = (async () => {
       try {
-        const result = await run(ctl.signal);
+        const result = await work;
         if (gen !== generation || ctl.signal.aborted || closed || at !== key) return;
         apply(result);
       } catch (error) {
         if (isAbort(error) || gen !== generation || ctl.signal.aborted || closed || at !== key) return;
-        fail(describeError(error));
+        const problem = describeError(error);
+        if (slot === 'pair' || !requirePair(problem)) fail(problem);
       } finally {
         if (inflight[slot] === promise) inflight[slot] = null;
       }
@@ -96,51 +158,63 @@ export function createInspectorController({ client, signal, onChange = () => {} 
   }
 
   function loadHistory() {
-    if (!selection) return Promise.resolve();
+    if (!canRead()) return Promise.resolve();
     const { h } = ensure();
     h.status = 'loading'; h.error = null; changed();
     const sel = selection;
     return guarded('history', s => client.history(sel, { signal: s }), page => {
-      h.rows = mergeRows([], page, 'replace');
-      h.before = page.before ?? null; h.after = page.after ?? null; h.gap = page.gap ?? null; h.error = null;
-      h.status = historyStatus(h.rows, h.gap);
+      applyPage(h, page, 'replace');
     }, error => { h.status = 'error'; h.error = error; });
   }
   function loadOlder() {
+    if (!canRead()) return Promise.resolve();
     const { h } = ensure();
-    if (!selection || !h.before || h.older === 'loading') return Promise.resolve();
-    h.older = 'loading'; changed();
+    if (!h.before || h.older === 'loading') return Promise.resolve();
+    if (inflight.newer) {
+      const at = generation;
+      return inflight.newer.then(() => { if (generation === at) return loadOlder(); });
+    }
+    clearCatchUp();
+    h.older = 'loading'; h.olderError = null; changed();
     const sel = selection, before = h.before;
     return guarded('older', s => client.history(sel, { before, signal: s }), page => {
-      h.rows = mergeRows(h.rows, page, 'older');
-      h.before = page.before ?? null; h.older = 'idle';
-      if (page.gap) h.gap = page.gap;
-      h.status = historyStatus(h.rows, h.gap);
+      h.older = 'idle';
+      if (!h.gap?.stale) applyPage(h, page, 'older');
     }, error => {
       h.older = 'idle';
-      if (error.code === 'stale_cursor') { h.gap = { records: 0, reasons: {}, stale: true }; h.status = 'partial'; }
-      else h.error = error;
+      if (h.gap?.stale) return;
+      if (error.code === 'stale_cursor' || error.code === 'invalid_cursor') stale(h);
+      else h.olderError = error;
     });
   }
   /** Catch up with the cursor from the initial page. Coalesced: one request in flight. */
   function loadNewer() {
+    if (!canRead()) return Promise.resolve();
     const { h } = ensure();
-    if (!selection || !h.after || h.newer === 'loading' || h.status === 'loading') return Promise.resolve();
+    if (inflight.newer) return inflight.newer;
+    if (!h.after || inflight.older || h.status === 'loading' || Date.now() < nextCatchUp) return Promise.resolve();
+    clearCatchUp();
     h.newer = 'loading';
     const sel = selection, after = h.after;
     return guarded('newer', s => client.history(sel, { after, signal: s }), page => {
-      h.rows = mergeRows(h.rows, page, 'newer');
-      h.after = page.after ?? h.after; h.newer = 'idle';
-      if (page.gap) h.gap = page.gap;
-      h.status = historyStatus(h.rows, h.gap);
+      h.newer = 'idle';
+      if (h.gap?.stale) return;
+      resetBackoff();
+      h.newerError = null;
+      applyPage(h, page, 'newer');
     }, error => {
       h.newer = 'idle';
-      if (error.code === 'stale_cursor') { h.gap = { records: 0, reasons: {}, stale: true }; h.status = 'partial'; }
-      else h.error = error;
+      if (h.gap?.stale) return;
+      if (error.code === 'stale_cursor' || error.code === 'invalid_cursor') stale(h);
+      else {
+        h.newerError = error;
+        failures = Math.min(failures + 1, 4);
+        nextCatchUp = Date.now() + Math.min(MAX_BACKOFF_MS, (catchUpMs || CATCH_UP_MS) * 2 ** failures);
+      }
     });
   }
   function loadCapabilities() {
-    if (!selection) return Promise.resolve();
+    if (!canRead()) return Promise.resolve();
     const { c } = ensure();
     if (c.status !== 'ready') { c.status = 'loading'; c.error = null; changed(); }
     const sel = selection;
@@ -173,6 +247,7 @@ export function createInspectorController({ client, signal, onChange = () => {} 
     get generation() { return generation; },
     get opened() { return opened; },
     get closed() { return closed; },
+    get pairing() { return pairing; },
     history: () => (key ? ensure().h : blankHistory()),
     caps: () => (key ? ensure().c : blankCaps()),
     deliveries: () => deliveries.get(key) || [],
@@ -184,10 +259,9 @@ export function createInspectorController({ client, signal, onChange = () => {} 
       if (closed) return;
       const nextKey = keyOf(next);
       if (nextKey === key) { selection = next; return; }
-      controller?.abort();
-      generation += 1;
-      controller = new AbortController();
-      for (const slot of Object.keys(inflight)) inflight[slot] = null;
+      invalidateReads();
+      resetBackoff();
+      if (pairing) pairing = { expired: pairing.expired, pending: false, error: null };
       history.clear(); caps.clear();
       notices.length = 0;
       selection = next; key = nextKey;
@@ -198,6 +272,7 @@ export function createInspectorController({ client, signal, onChange = () => {} 
     open() {
       if (closed || !selection) return Promise.resolve();
       opened = true;
+      if (!canRead()) { changed(); return Promise.resolve(); }
       const { h, c } = ensure();
       const jobs = [];
       if (h.status === 'idle' || h.status === 'error') jobs.push(loadHistory());
@@ -205,10 +280,40 @@ export function createInspectorController({ client, signal, onChange = () => {} 
       changed();
       return Promise.all(jobs).then(() => {});
     },
-    reload() { const { h } = ensure(); h.status = 'idle'; h.rows = []; h.before = h.after = null; h.gap = null; return api.open(); },
+    reload() {
+      if (!canRead()) return Promise.resolve();
+      invalidateReads(); resetBackoff();
+      history.delete(key); caps.delete(key);
+      return api.open();
+    },
+    async pair(code) {
+      if (!visible || !pairing || pairing.pending || !code || closed) return;
+      pairing.pending = true; pairing.error = null; changed();
+      const at = generation;
+      await guarded('pair', s => client.pair(code, { signal: s }), () => { pairing = null; }, error => {
+        pairing.pending = false; pairing.error = error;
+      });
+      if (at === generation && !pairing) return api.open();
+    },
+    setVisible(next) {
+      if (visible === next || closed) return;
+      visible = next;
+      if (visible) {
+        resetBackoff();
+        if (canRead()) { api.open(); api.refresh(); }
+      } else if (opened && selection) {
+        invalidateReads();
+        const { h, c } = ensure();
+        if (h.status === 'loading') h.status = 'idle';
+        if (c.status === 'loading') c.status = 'idle';
+        h.older = h.newer = 'idle';
+        if (pairing?.pending) pairing = null; // The cookie exchange may have finished before the abort.
+      }
+      changed();
+    },
     loadOlder, loadNewer, loadCapabilities,
     /** Public signals changed for the open entity: refresh capabilities and catch up once. */
-    refresh() { if (opened && selection) return Promise.all([loadCapabilities(), loadNewer()]).then(() => {}); return Promise.resolve(); },
+    refresh() { if (canRead()) return Promise.all([loadCapabilities(), loadNewer()]).then(() => {}); return Promise.resolve(); },
 
     getDraft: (turnId, requestId, kind) => drafts.get(draftKey(selection, turnId, requestId, kind)),
     setDraft(turnId, requestId, kind, value) {
@@ -266,15 +371,31 @@ export function createInspectorController({ client, signal, onChange = () => {} 
       return record;
     },
 
+    /**
+     * Hide conversation (inspector-ux D9): back to the gate for the current entity. Aborts reads, drops its history,
+     * capabilities, drafts and notices and sets `opened = false`; the selection stays. A delivery in flight is never
+     * cancelled (same rule as `submit`), and a record whose outcome is still pending or unknown is kept so a
+     * hidden panel cannot lead to a second send; settled records are dropped.
+     */
+    hide() {
+      if (closed || !opened) return;
+      invalidateReads();
+      resetBackoff();
+      history.clear(); caps.clear(); notices.length = 0; pairing = null;
+      for (const dk of [...drafts.keys()]) if (JSON.parse(dk)[0] === key) drafts.delete(dk);
+      const unsettled = (deliveries.get(key) || []).filter(d => d.status === 'pending' || d.status === 'delivery-unknown');
+      if (unsettled.length) deliveries.set(key, unsettled); else deliveries.delete(key);
+      opened = false;
+      changed();
+    },
+
     /** Privacy, discreet or close: abort everything, drop every private row, draft, receipt and notice. */
     close() {
       if (closed) return;
       closed = true;
-      controller?.abort();
-      generation += 1;
-      for (const slot of Object.keys(inflight)) inflight[slot] = null;
+      invalidateReads();
       history.clear(); caps.clear(); drafts.clear(); deliveries.clear(); notices.length = 0;
-      selection = null; key = null; opened = false;
+      pairing = null; selection = null; key = null; opened = false;
     },
   };
   return api;

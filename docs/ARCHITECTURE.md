@@ -26,6 +26,20 @@ plan array, and `event` delivers a redacted feed line. Board links live in the s
 state and can change independently of a plan replacement. The browser reseeds on reconnect
 and reconciles feed history across connections. [SSE implementation](../src/http/sse.mjs)
 
+`GET /api/usage/history` returns the token usage of the last 30 local calendar days, per day and per model
+(`provider:model`), for Claude Code (main sessions and subagents) and Codex. It is read on demand by
+[usage-history.mjs](../src/sources/usage-history.mjs) from the transcripts and rollouts on disk and is never part of
+the snapshot or the SSE frames. Nothing is read at startup: the engine imports the module on the first request. It
+counts with the *Tokens today* rules (Codex cumulative deltas; a Claude message id once per **session folder**, so a
+forked subagent's copy of its parent's last message isn't counted twice), so today's row equals the vital. Within a
+session folder (`<session>.jsonl` plus `<session>/subagents/`) the id counts from the main transcript if it holds it,
+else from the subagent file with the smallest path, whatever order the files are read in: the live reader does it with
+the session's tails (`claude-transcripts.mjs`), the history with `dedupeClaudeSessions()`. It keeps day × model sums
+and message ids per file, keyed by path, size and mtime, and caches the response for 60 s.
+Demo mode serves deterministic synthetic history through the same route.
+The line rules both paths share (skipped metadata prefixes, `api-request` models, Bedrock message ids, token fields,
+Codex `codexTokens`) live only in [transcript-rules.mjs](../src/sources/transcript-rules.mjs).
+
 The shared tail reader decodes complete records and keeps the byte offset and file identity
 together. The Claude adapter can discard large, recognized metadata records before decoding
 the whole line. Small API model records still use the transcript's original character limit,

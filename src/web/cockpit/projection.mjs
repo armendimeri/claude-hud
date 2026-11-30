@@ -1,7 +1,9 @@
 // Store projection for the cockpit scene (P2): public snapshot -> the entities, groups and links the scene draws.
 // No DOM and no Three.js. The scene draws what this returns and compares two results with `diffModels`, so a changing
 // server clock never counts as a change.
+import { fmtAge, fmtPct, fmtTok, shortModel } from '../components/format.mjs';
 import { shownSessions, viewStatus } from '../components/sessions.mjs';
+import { headline } from '../data/selectors.mjs';
 
 export const FINISHED_MS = 90_000;
 export const KEEP_FINISHED = 3;
@@ -195,3 +197,38 @@ export function accessibleName(e, alias = null) {
   const detail = e.state === 'needs-you' ? `, waiting${e.askKind === 'question' ? ' for an answer' : ''}` : e.tool ? `, ${e.tool}` : '';
   return `${e.project}, ${e.title}, ${state.word.toLowerCase()}${detail}${e.kind === 'sub' ? ', subagent' : ''}`;
 }
+
+// ---- this PC's vitals (P2-04) ---------------------------------------------------------------------------------------
+/** The drawer's amber threshold for the account limits (components/vitals.mjs: `p >= 70`). */
+export const LIMIT_WARN_PCT = 70;
+const externalKey = x => x.source + '|' + (x.app || '') + '|' + x.model;
+
+/**
+ * The numbers the hub readout, its gauges and its satellites show, formatted exactly as the Vitals drawer formats them
+ * (components/vitals.mjs). Clock-free: reset times are timestamps, and `resetText` turns one into words.
+ */
+export function projectVitals(snapshot) {
+  const totals = snapshot?.totals || {}, today = totals.tokensToday || {}, account = snapshot?.account || null;
+  const limit = (label, window) => {
+    if (!window) return null;
+    const pct = Number.isFinite(window.pct) ? window.pct : null;
+    return { label, pct, value: fmtPct(pct), fill: pct == null ? 0 : Math.min(1, Math.max(0, pct / 100)), warn: pct != null && pct >= LIMIT_WARN_PCT, resetsAt: window.resetsAt || null };
+  };
+  return {
+    tokens: fmtTok(headline(today)),
+    tokensDetail: `in ${fmtTok(today.input)} · out ${fmtTok(today.output)} · write ${fmtTok(today.cacheWrite)}`,
+    cacheRead: `cache read ${fmtTok(today.cacheRead)}, counted apart`,
+    plans: String(totals.plansInProgress || 0),
+    plansDetail: `in progress of ${(snapshot?.plans || []).length}`,
+    five: limit('5-hour', account?.fiveHour),
+    week: limit('Weekly', account?.sevenDay),
+    externals: (snapshot?.external || []).map(x => ({
+      key: externalKey(x), source: x.source === 'cloudwatch' ? 'CloudWatch' : 'Ingest',
+      name: x.app || shortModel(x.model) || x.model || 'unknown', model: x.app ? shortModel(x.model) : '',
+      tokens: fmtTok(headline(x.tokens)), delayed: !!x.delayed,
+    })),
+    externalError: snapshot?.externalError || null,
+  };
+}
+/** "resets in 2h 5m", as the drawer words it; empty without a reset time. */
+export const resetText = (limit, now) => limit?.resetsAt ? 'resets in ' + fmtAge(limit.resetsAt - now) : '';

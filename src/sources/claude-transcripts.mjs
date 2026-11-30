@@ -1,25 +1,10 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { addDay, addPulse, addTokens, dayKey, minuteOf, normalizeModel, num, startOfDay, zero } from '../domain/models.mjs';
+import { addDay, addPulse, addTokens, dayKey, minuteOf, normalizeModel, startOfDay, zero } from '../domain/models.mjs';
 import { AGENT_TOOLS, isObj, runsInBackground, str } from '../domain/tools.mjs';
 import { ENDED_KEEP_MS } from '../domain/sessions.mjs';
-
-// `api-request` lines are small and read for their model id; `api-request-blob` / `-shape` lines (up to ~200 KB) are not.
-const API_REQUEST_PREFIX = '{"type":"api-request",';
-const SKIP_LINE_PREFIXES = ['{"type":"api-request', '{"type":"file-history', '{"type":"atis-latch', '{"type":"queue-operation', '{"type":"last-prompt'];
-const API_REQUEST_CHAR_LIMIT = 65536;
-const PREFIX_BYTES = Math.max(API_REQUEST_PREFIX.length, ...SKIP_LINE_PREFIXES.map(prefix => prefix.length));
-
-function skipLargeLine(bytes) {
-  if (bytes.length <= API_REQUEST_CHAR_LIMIT) return false;
-  const prefix = bytes.toString('utf8', 0, PREFIX_BYTES);
-  if (prefix.startsWith(API_REQUEST_PREFIX)) {
-    // The model parser limits UTF-16 length. Leave multibyte records near that limit to the parser.
-    return bytes.length > 3 * API_REQUEST_CHAR_LIMIT;
-  }
-  return SKIP_LINE_PREFIXES.some(skip => prefix.startsWith(skip));
-}
+import { apiRequestModel, claudeTokens, isApiRequestLine, isBedrockMessageId, isSkippedLine, skipLargeLine } from './transcript-rules.mjs';
 
 async function readJson(file) { try { return JSON.parse((await fsp.readFile(file, 'utf8')).replace(/^\uFEFF/, '')); } catch { return null; } }
 
@@ -28,15 +13,78 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
   closeSub, onChange }) {
   const readTail = reader.read;
   function getTail(file) {
-    const t = reader.open(file, processLine, undefined, skipLargeLine);
+    const t = reader.open(file, processLine, onReset, skipLargeLine);
     const key = file.toLowerCase();
     t.info.rootBedrock = !!roots.find(root => key.startsWith(root.projects.toLowerCase() + path.sep))?.bedrock;
+    joinSession(t);
     return t;
   }
 
+  // Session dedupe (token-history-followups D2). A forked subagent's transcript starts with a copy of the parent's last
+  // assistant line: the same message id and API request, sometimes with an earlier streaming snapshot of its usage.
+  // Within one session folder (<project>/<session>.jsonl and every file under <project>/<session>/subagents/) a message
+  // id counts in one tail only: the main transcript's if it holds the id, else the subagent file with the smallest
+  // lower-case path, whatever order the files are read in. The history applies the same rule (dedupeClaudeSessions in
+  // usage-history.mjs). Every tail keeps its own copy in info.msgs with a `counted` flag, so the registry is just the
+  // session's tails: when a better tail reports the id the current one gives it up, and when the counting tail is reset
+  // (its file shrank or was replaced) the best remaining copy counts again. The reader never drops a tail, so a group
+  // lives exactly as long as its tails do.
+  const sessionTails = new Map();     // lower-case session folder -> Set of tails
+  function joinSession(t) {
+    if (t.dedupe !== undefined) return;
+    t.dedupe = null;
+    for (const root of roots) {
+      const rel = path.relative(root.projects, t.file);
+      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
+      const parts = rel.split(path.sep);
+      const main = parts.length === 2 && parts[1].endsWith('.jsonl');
+      if (!main && !(parts.length >= 4 && parts[2].toLowerCase() === 'subagents')) return;
+      const key = path.join(root.projects, parts[0], main ? parts[1].slice(0, -6) : parts[1]).toLowerCase();
+      let tails = sessionTails.get(key);
+      if (!tails) sessionTails.set(key, tails = new Set());
+      tails.add(t);
+      t.dedupe = { tails, rank: (main ? '0' : '1') + t.file.toLowerCase(), info: t.info };
+      return;
+    }
+  }
+  function countMsg(info, e, bucketNow) {
+    addTokens(info.tokens, e.tok);
+    if (e.day) addDay(info, e.day, e.tok, 1);
+    addPulse(info.byMinute, e.minute, e.tok.output, bucketNow);
+  }
+  function uncountMsg(info, e, bucketNow) {
+    addTokens(info.tokens, e.tok, -1);
+    if (e.day) addDay(info, e.day, e.tok, -1);
+    addPulse(info.byMinute, e.minute, -e.tok.output, bucketNow);
+  }
+  /** The other tail of `t`'s session that counts `id`, if any (at most one does). */
+  function countedElsewhere(t, id) {
+    for (const o of t.dedupe.tails) if (o !== t && o.info.msgs.get(id)?.counted) return o;
+    return null;
+  }
+  // The tail reader has already replaced t.info (and with it everything the tail counted) when it calls this. Each id
+  // the old info counted passes to the best remaining copy; if the re-read finds the id again it takes it back.
+  function onReset(t) {
+    const d = t.dedupe;
+    if (!d) return;
+    const old = d.info;
+    d.info = t.info;
+    if (!old || old === t.info) return;
+    const bucketNow = minuteOf(Date.now());
+    for (const [id, e] of old.msgs) {
+      if (!e.counted || !id || countedElsewhere(t, id)) continue;
+      let best = null, copy = null;
+      for (const o of d.tails) {
+        const c = o === t ? null : o.info.msgs.get(id);
+        if (c && (!best || o.dedupe.rank < best.dedupe.rank)) { best = o; copy = c; }
+      }
+      if (best) { countMsg(best.info, copy, bucketNow); copy.counted = true; }
+    }
+  }
+
   function processLine(t, line) {
-    if (line.startsWith(API_REQUEST_PREFIX)) { onApiRequestLine(t, line); return; }
-    for (const p of SKIP_LINE_PREFIXES) if (line.startsWith(p)) return;
+    if (isApiRequestLine(line)) { onApiRequestLine(t, line); return; }
+    if (isSkippedLine(line)) return;
     let j;
     try { j = JSON.parse(line); } catch { return; }
     if (!isObj(j)) return;
@@ -57,11 +105,8 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
   }
 
   function onApiRequestLine(t, line) {
-    if (line.length > API_REQUEST_CHAR_LIMIT) return;
-    let j;
-    try { j = JSON.parse(line); } catch { return; }
-    const model = j?.params?.model;
-    if (typeof model !== 'string' || !model || model.length > 200) return;
+    const model = apiRequestModel(line);
+    if (!model) return;
     t.info.requestModel = model;
     if (normalizeModel(model).provider === 'bedrock') t.info.bedrock = true;
   }
@@ -70,29 +115,32 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
     const info = t.info, m = j.message;
     if (!isObj(m)) return;
     if (typeof m.model === 'string' && m.model && !m.model.startsWith('<')) info.modelRaw = m.model;
-    if (typeof m.id === 'string' && m.id.startsWith('msg_bdrk_')) info.bedrock = true;   // Bedrock message ids, whatever the model id says
+    if (isBedrockMessageId(m.id)) info.bedrock = true;   // Bedrock message ids, whatever the model id says
     if (typeof j.effort === 'string' && j.effort) info.effort = j.effort;
     if (typeof j.gitBranch === 'string' && j.gitBranch) info.branch = j.gitBranch;
     if (typeof j.cwd === 'string' && j.cwd) info.cwd = j.cwd;
     const u = m.usage;
     if (isObj(u)) {
-      // One message is often written as several lines that repeat the same usage: count each message id once.
-      const tok = { input: num(u.input_tokens), output: num(u.output_tokens), cacheRead: num(u.cache_read_input_tokens), cacheWrite: num(u.cache_creation_input_tokens) };
+      // One message is often written as several lines that repeat the same usage: count each message id once, the
+      // latest line wins. Across the files of one session the id counts in one tail only (joinSession above).
+      const tok = claudeTokens(u);
       const id = typeof m.id === 'string' ? m.id : str(j.uuid);
       const day = ts ? dayKey(ts) : null;
       const minute = ts ? minuteOf(ts) : null;
       const prev = info.msgs.get(id);
       const bucketNow = minuteOf(Date.now());
       if (prev) {
-        addTokens(info.tokens, prev.tok, -1);
-        if (prev.day) addDay(info, prev.day, prev.tok, -1);
-        addPulse(info.byMinute, prev.minute, -prev.tok.output, bucketNow);
+        if (prev.counted) uncountMsg(info, prev, bucketNow);
         info.msgs.delete(id);
       }
-      addTokens(info.tokens, tok);
-      if (day) addDay(info, day, tok, 1);
-      addPulse(info.byMinute, minute, tok.output, bucketNow);
-      info.msgs.set(id, { tok, day, minute });
+      const entry = { tok, day, minute, counted: true };
+      const keeper = t.dedupe && id ? countedElsewhere(t, id) : null;
+      if (keeper && keeper.dedupe.rank < t.dedupe.rank) entry.counted = false;
+      else {
+        if (keeper) { const e = keeper.info.msgs.get(id); uncountMsg(keeper.info, e, bucketNow); e.counted = false; }
+        countMsg(info, entry, bucketNow);
+      }
+      info.msgs.set(id, entry);
       if (info.msgs.size > 4000) info.msgs.delete(info.msgs.keys().next().value);
       info.lastUsed = tok.input + tok.cacheRead + tok.cacheWrite;   // context: the latest turn only (D13)
     }

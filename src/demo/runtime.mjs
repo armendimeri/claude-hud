@@ -14,6 +14,8 @@ export function createDemoRuntime(config, mode, options) {
       update: now => demo.project(now),
       ingestHook,
       reportUsage: externalUsage ? value => externalUsage.report(value, Date.now()) : undefined,
+      // Deterministic synthetic 30-day token history through the same route as live (token-history D11).
+      readUsageHistory: () => import('../sources/usage-history.mjs').then(m => m.demoUsageHistory(Date.now())),
       // Demo history is synthetic: no roots, no file opener and no provider adapter, whatever profiles exist here.
       operator: { kind: 'demo', operatorDir: config.operatorDir },
     };

@@ -128,7 +128,15 @@ try {
 
   // ---- screenshots at the P1-01 sizes -----------------------------------------------------------------------------
   if (shotsDir) {
-    for (const [w, h, name, kind] of [[1440, 900, 'inspector-1440-question', 'question'], [1440, 900, 'inspector-1440-observed', 'observed'], [1024, 768, 'inspector-1024-permission', 'permission'], [1440, 900, 'inspector-1440-composer', 'idle'], [390, 844, 'inspector-390-sheet', 'question']]) {
+    for (const [w, h, name, kind] of [[1440, 900, 'inspector-1440-question', 'question'], [1440, 900, 'inspector-1440-observed', 'observed'], [1024, 768, 'inspector-1024-permission', 'permission'], [1440, 900, 'inspector-1440-composer', 'idle'], [390, 844, 'inspector-390-sheet', 'question'],
+      // inspector-ux P2: the showcase conversation at three sizes, and wide where it applies.
+      [1440, 900, 'inspector-1440-showcase', 'showcase-real'], [1440, 900, 'inspector-1440-showcase-wide', 'showcase-wide'], [1024, 768, 'inspector-1024-showcase', 'showcase-real'], [1024, 768, 'inspector-1024-showcase-wide', 'showcase-wide'], [390, 844, 'inspector-390-showcase', 'showcase-real'],
+      [1440, 900, 'inspector-1440-showcase-question', 'showcase-question'], [1440, 900, 'inspector-1440-showcase-hidden', 'showcase-hidden'],
+      // inspector-ux P3: the overview in each state, wide (640 px panel) and as a phone sheet, and folded with the conversation open.
+      [1440, 900, 'inspector-1440-ov-needs', 'ov-needs'], [1440, 900, 'inspector-1440-ov-needs-terminal', 'ov-needs-terminal'], [1440, 900, 'inspector-1440-ov-working', 'ov-working'],
+      [1440, 900, 'inspector-1440-ov-agents', 'ov-agents'], [1440, 900, 'inspector-1440-ov-sub', 'ov-sub'], [1440, 900, 'inspector-1440-ov-ended', 'ov-ended'],
+      [1440, 900, 'inspector-1440-ov-needs-wide', 'ov-needs-wide'], [1440, 900, 'inspector-1440-ov-sub-wide', 'ov-sub-wide'], [1440, 900, 'inspector-1440-ov-folded', 'ov-folded'],
+      [390, 844, 'inspector-390-ov-needs', 'ov-needs'], [390, 844, 'inspector-390-ov-sub', 'ov-sub'], [390, 844, 'inspector-390-ov-agents', 'ov-agents'], [390, 844, 'inspector-390-ov-folded', 'ov-folded']]) {
       await open(w, h);
       await ev(k => window.harness.show(k), kind);
       await pause(200);

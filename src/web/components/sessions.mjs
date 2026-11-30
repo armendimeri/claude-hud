@@ -352,5 +352,5 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
   }
 
 
-  return { contextMeter, tokenMeter, cacheMeter, sessionCard, compactRow, subList };
+  return { contextMeter, tokenMeter, cacheMeter, sessionCard, compactRow, subList, nowLine };
 }

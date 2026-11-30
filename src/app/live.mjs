@@ -357,8 +357,17 @@ function createLiveEngine(config, lifetime, publisher, events) {
     });
   }
 
+  // Token usage history (token-history P1): the module is loaded and scans only on the first GET /api/usage/history.
+  let usageHistory = null;
+  function readUsageHistory() {
+    usageHistory ??= import('../sources/usage-history.mjs').then(m => m.createUsageHistory({
+      roots: ROOTS, codexRoots: CODEX_ROOTS, redact, signal: lifetime.signal, task: lifetime.task,
+    }));
+    return usageHistory.then(history => history.read(), error => { usageHistory = null; throw error; });
+  }
+
   return {
-    start, update: updateSnapshot, ingestHook,
+    start, update: updateSnapshot, ingestHook, readUsageHistory,
     reportUsage: config.acceptUsage ? value => externalUsage.report(value, Date.now()) : undefined,
     // Private operator access (operator-cockpit P8): the runtime builds it lazily on the first private request.
     // History resolves through this registry and reads only inside the configured transcript and rollout roots.

@@ -61,6 +61,7 @@ export function createHttpServer({ config, source, writer, operator = null }) {
           return sendJson(res, { ok: true, uptime, sessions: totals.sessions, version });
         }
         if (route === '/api/stream') return stream.open(req, res);
+        if (route === '/api/usage/history' && source.readUsageHistory) return await sendUsageHistory(res);
       }
       const hook = route === '/event';
       const write = hook ? writer.ingestHook : route === '/usage' ? writer.reportUsage : undefined;
@@ -81,6 +82,21 @@ export function createHttpServer({ config, source, writer, operator = null }) {
       if (!res.headersSent) send(res, 500, 'Error\n');
       else res.destroy();
     }
+  }
+
+  /** GET /api/usage/history (token-history P1): read on demand, same exposure as /api/state. */
+  async function sendUsageHistory(res) {
+    let body;
+    try {
+      body = await source.readUsageHistory();
+    } catch (error) {
+      console.error('usage history failed:', error?.message || error);
+      // The detail can name local paths, so it goes to the log only; the page gets a readable sentence.
+      const message = error?.message === 'HUD is closing' ? 'The HUD is closing.' : 'Token history could not be read. The HUD log has the details.';
+      return send(res, 500, JSON.stringify({ error: message }),
+        { 'content-type': 'application/json; charset=utf-8' });
+    }
+    return sendJson(res, body);
   }
 
   function start() {

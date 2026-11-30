@@ -1,4 +1,4 @@
-import { h, s, setData, show, txt } from './dom.mjs';
+import { h, s, setAttr, setData, show, txt } from './dom.mjs';
 import { fmtAge, fmtClock, fmtInt, fmtPct, fmtTok, plural, shortModel } from './format.mjs';
 import { headline } from '../data/selectors.mjs';
 import { arcD } from './geometry.mjs';
@@ -57,13 +57,20 @@ export function createVitalsComponents({ now, odo }) {
   }
 
   // ---- vitals and account usage ----------------------------------------------------------------------------------------
-  function vitals() {
+  // `usageLink: false` leaves Tokens today as plain text. Kiosk never links (token-history D9).
+  function vitals(opts = {}) {
     const mk = (label, wide) => {
       const n = odo(), sub = h('div', { class: 'vital-s', 'data-tip-if': 'trunc' }), num = h('div', { class: 'vital-n' }, n.el);
       return { el: h('div', { class: 'vital' + (wide ? ' wide' : '') }, h('div', { class: 'vital-l label', text: label }), num, sub), n, sub, num };
     };
     const S = mk('Sessions'), A = mk('Subagents'), T = mk('Tokens today', true), N = mk('Need you'), P = mk('Plans');
     const sub2 = h('div', { class: 'vital-s', 'data-tip-if': 'trunc' }); T.el.append(sub2);
+    // Tokens today opens the Usage page (/?view=usage). The label keeps its exact text, so lookups by label still work.
+    const usageLink = opts.usageLink !== false && typeof document !== 'undefined' && !document.documentElement.classList.contains('kiosk')
+      ? h('a', { class: 'vital-link', href: usageHref(), 'aria-label': 'Tokens today: open the 30-day usage history',
+        style: 'color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--arc-35);text-underline-offset:3px;padding:4px 0;margin:-4px 0', text: 'Tokens today' })
+      : null;
+    if (usageLink) T.el.querySelector('.vital-l').replaceChildren(usageLink);
     const acctRows = h('div', { class: 'acct' });
     const acct = h('div', { class: 'vital wide acct-v', hidden: true }, h('div', { class: 'vital-l label', text: 'Claude account limits' }), acctRows);
     const meter = label => {
@@ -89,6 +96,7 @@ export function createVitalsComponents({ now, odo }) {
         T.n.set(fmtTok(headline(tt)), from);
         txt(T.sub, `in ${fmtTok(tt.input)} · out ${fmtTok(tt.output)} · write ${fmtTok(tt.cacheWrite)}`);
         txt(sub2, `cache read ${fmtTok(tt.cacheRead)}, counted apart`);
+        if (usageLink) setAttr(usageLink, 'href', usageHref());
         N.n.set(String(t.needsYou || 0), from);
         N.num.classList.toggle('alert', (t.needsYou || 0) > 0);
         txt(N.sub, t.plansNeedingYou ? `sessions + ${plural(t.plansNeedingYou, 'plan', 'plans')}` : 'sessions');
@@ -103,6 +111,15 @@ export function createVitalsComponents({ now, odo }) {
   }
 
   return { reactor, vitals };
+}
+
+/** The Usage page for this location: the dashboard's address with `view=usage`, keeping only the project focus. */
+function usageHref() {
+  const here = new URL(location.href), url = new URL('/', here);
+  url.searchParams.set('view', 'usage');
+  const project = here.searchParams.get('project');
+  if (project) url.searchParams.set('project', project);
+  return url.pathname + url.search;
 }
 
 // ---- usage from outside Claude Code (D12) --------------------------------------------------------------------------

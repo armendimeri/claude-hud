@@ -8,7 +8,13 @@ const projectListeners = new Set(), discreetListeners = new Set();
 const state = { project: null, discreet: false, selections: [] };
 const frame = (snapshot, status = 'live') => ({ snapshot, selection: parent, connection: { status, lastAt: snapshot.now } });
 let store = createFixtureStore(frame(snapshots.sparse));
-let motion = { rm: false, listeners: new Set(), on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); } };
+const motion = {
+  fx: false,
+  rm: matchMedia('(prefers-reduced-motion: reduce)').matches,
+  get ambient() { return this.fx && !this.rm; },
+  listeners: new Set(),
+  on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
+};
 let abort = null, handle = null;
 
 const actions = {
@@ -38,11 +44,14 @@ window.harness = {
   setSize(w, h) { host.style.width = w + 'px'; host.style.height = h + 'px'; },
   setProject(name) { state.project = name; for (const fn of [...projectListeners]) fn(); },
   setDiscreet(on) { state.discreet = !!on; for (const fn of [...discreetListeners]) fn(); },
+  setEffects(on) { motion.fx = !!on; for (const fn of [...motion.listeners]) fn(); },
   setReducedMotion(on) { motion.rm = !!on; for (const fn of [...motion.listeners]) fn(); },
   listeners: () => ({ project: projectListeners.size, discreet: discreetListeners.size, motion: motion.listeners.size }),
   hostRect() { const r = host.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; },
   probe: () => ({ contexts: window.__probe.contexts.length, raf: { ...window.__probe.raf },
-    lost: window.__probe.contexts.filter(c => c.gl.isContextLost()).length, canvases: document.querySelectorAll('canvas').length }),
+    lost: window.__probe.contexts.filter(c => c.gl.isContextLost()).length,
+    webglCanvases: window.__probe.contexts.filter(c => c.canvas.isConnected).length,
+    canvases: document.querySelectorAll('canvas').length }),
   loseContext() { const c = window.__probe.contexts.filter(x => !x.gl.isContextLost()).pop(); c?.gl.getExtension('WEBGL_lose_context')?.loseContext(); return !!c; },
   ready: true,
 };

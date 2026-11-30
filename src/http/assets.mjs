@@ -18,6 +18,9 @@ const TYPES = new Map([
   [ASSET_PREFIX + 'data/transport.mjs', JS],
   [ASSET_PREFIX + 'styles/hud.css', 'text/css; charset=utf-8'],
   [ASSET_PREFIX + 'styles/activity.css', 'text/css; charset=utf-8'],
+  // Usage page (token-history P2): /?view=usage, reads GET /api/usage/history on demand.
+  [ASSET_PREFIX + 'views/usage.mjs', JS],
+  [ASSET_PREFIX + 'styles/usage.css', CSS],
   [ASSET_PREFIX + 'components/dom.mjs', JS],
   [ASSET_PREFIX + 'components/format.mjs', JS],
   [ASSET_PREFIX + 'components/status.mjs', JS],
@@ -61,10 +64,13 @@ const TYPES = new Map([
   [ASSET_PREFIX + 'views/cockpit-page.mjs', JS],
   [ASSET_PREFIX + 'styles/cockpit.css', CSS],
   [ASSET_PREFIX + 'cockpit/scene.mjs', JS],
+  [ASSET_PREFIX + 'cockpit/post.mjs', JS],
   [ASSET_PREFIX + 'cockpit/layout.mjs', JS],
   [ASSET_PREFIX + 'cockpit/projection.mjs', JS],
   [ASSET_PREFIX + 'cockpit/scene.css', CSS],
   [ASSET_PREFIX + 'inspector/panel.mjs', JS],
+  [ASSET_PREFIX + 'inspector/overview.mjs', JS],
+  [ASSET_PREFIX + 'inspector/client.mjs', JS],
   [ASSET_PREFIX + 'inspector/state.mjs', JS],
   [ASSET_PREFIX + 'inspector/inspector.css', CSS],
   // Three.js 0.180.0 (MIT), two native modules plus its licence. Not listed: src/web/cockpit/harness/ and

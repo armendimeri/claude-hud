@@ -1,36 +1,163 @@
 /* Shared session inspector (P3). Needs the foundation tokens already loaded by hud.css. Type sizes 11/13/15/18 only. */
-.insp { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 0; padding: 12px 20px 20px; overflow-y: auto; background: var(--deep); color: var(--ink); border-left: 1px solid var(--line); font: 400 13px/20px var(--f-body); }
-.insp-bar { display: flex; align-items: center; min-height: 44px; flex: none; }
-.insp-spacer { flex: 1; }
-.insp-close, .insp-back { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 22px; color: var(--ink-2); background: transparent; }
-.insp-close:hover, .insp-back:hover { color: var(--ink); border-color: var(--arc-35); }
-.insp-close .ic { width: 16px; height: 16px; }
-.insp-back { display: none; padding: 0 16px; font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; }
-.insp[data-mode=sheet] .insp-back { display: inline-flex; }
-.insp[data-mode=sheet] { padding: 12px; border-left: 0; border-top: 1px solid var(--arc-35); }
+/* P2 shell: bar, overview, one middle region (gate, pairing or conversation), docked footer. Only .insp-log scrolls. */
+.insp { --insp-pad: 20px; display: grid; grid-template-rows: auto fit-content(45%) minmax(0, 1fr) fit-content(50%); grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; padding: 0; overflow: hidden; background: var(--deep); color: var(--ink); border-left: 1px solid var(--line); font: 400 13px/20px var(--f-body); }
+.insp > .insp-bar { grid-row: 1; } .insp > .insp-overview { grid-row: 2; }
+.insp > .insp-gate, .insp > .insp-pair, .insp > .insp-conv { grid-row: 3; }
+.insp > .insp-footer { grid-row: 4; }
+.insp-bar { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 12px var(--insp-pad) 0; box-sizing: content-box; }
+.insp-spacer { flex: 1; min-width: 0; }
+.insp-close, .insp-back, .insp-wide, .insp-fold, .insp-hide { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; height: 44px; flex: none; border: 1px solid var(--line); border-radius: 22px; color: var(--ink-2); background: transparent; }
+.insp-close:hover, .insp-back:hover, .insp-wide:hover, .insp-fold:hover, .insp-hide:hover { color: var(--ink); border-color: var(--arc-35); }
+.insp-close .ic, .insp-back .ic, .insp-wide .ic, .insp-fold .ic, .insp-hide .ic { width: 16px; height: 16px; }
+.insp-back, .insp-wide, .insp-fold, .insp-hide { padding: 0 16px; font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+.insp-wide[aria-pressed=true] { color: var(--arc); border-color: var(--arc-35); background: var(--arc-06); }
+.insp-wide:not([aria-pressed=true]) .ic { display: none; }
+.insp[data-mode=sheet] .insp-wide { display: none; }
+.insp[data-mode=sheet] { --insp-pad: 12px; border-left: 0; border-top: 1px solid var(--arc-35); }
+
+/* Overview region: the card, the connection note and (with the conversation open) the Details toggle. */
+.insp-overview { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: start; min-height: 0; overflow-y: auto; padding: 12px var(--insp-pad) 0; }
+.insp-overview > .insp-card { grid-column: 1; }
+.insp-overview > .insp-fold { grid-column: 2; grid-row: 1; margin-top: -4px; }
+.insp-overview > .insp-conn { grid-column: 1 / -1; margin-top: 8px; }
+.insp-fold .ic { transition: transform .16s ease; }
+.insp-fold[aria-expanded=true] .ic { transform: rotate(180deg); }
+.insp-overview[data-folded=true] .insp-card { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 4px; align-items: center; }
+.insp-overview[data-folded=true] .insp-chips { grid-column: 1; grid-row: 1; flex-wrap: nowrap; }
+.insp-overview[data-folded=true] :is(.insp-prov, .insp-model, .insp-meta, .insp-vitals, .insp-crumbs, .insp-attn, .insp-facts, .insp-activity, .insp-subs) { display: none; }
+.insp-overview[data-folded=true] .insp-title { grid-column: 2; grid-row: 1; -webkit-line-clamp: 1; }
+.insp-overview[data-folded=true] .insp-now { grid-column: 1 / -1; grid-row: 2; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 
 .insp-card { display: flex; flex-direction: column; gap: 8px; flex: none; }
 .insp-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .insp-title { margin: 0; font: 600 15px/20px var(--f-body); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.insp-title:focus-visible { outline: 2px solid var(--arc); outline-offset: 2px; }
+/* H8: the title takes focus on open for screen readers; the ring shows only when the open came from the keyboard. */
+.insp-title:focus, .insp-title:focus-visible { outline: none; }
+.insp[data-opened-by=keyboard] .insp-title:focus { outline: 2px solid var(--arc); outline-offset: 2px; }
 .insp-meta, .insp-vitals { margin: 0; font-size: 11px; line-height: 16px; color: var(--ink-2); overflow-wrap: anywhere; }
 .insp-now { margin: 0; font: 400 13px/20px var(--f-mono); color: var(--ink); overflow-wrap: anywhere; }
+
+/* ---- inspector-ux P3 overview: breadcrumb, attention strip, now line, facts grid, activity, subagents -------------------------
+   The card components (.now, .meters, .activity, .subs) come from the page's own stylesheets (sessions.css, foundation.css,
+   chrome.css); only their placement in a 400 px panel is set here. The colour of the state (--sc) follows the card's rule. */
+.insp-card { position: relative; gap: 8px; --sc: var(--arc); }
+.insp-card[data-s=busy] { --sc: var(--amber); } .insp-card[data-s=agents] { --sc: var(--agent); } .insp-card[data-s=needs-you] { --sc: var(--alert); }
+.insp-title { -webkit-line-clamp: 3; }
+.insp-model { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.insp-meta { font-size: 13px; line-height: 20px; }
+.insp-crumbs { min-width: 0; }
+.insp-crumb-list { display: flex; align-items: center; gap: 4px; min-width: 0; margin: 0; padding: 0; list-style: none; font: 400 13px/20px var(--f-body); color: var(--ink-2); }
+.insp-crumb { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; }
+.insp-crumb:not(:last-child) { max-width: 40%; }
+.insp-crumb-t, .insp-crumbs .insp-link { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.insp-crumb:last-child .insp-crumb-t { color: var(--ink); }
+.insp-crumb-sep { flex: none; color: var(--ink-3); }
+.insp-link { padding: 0; border: 0; background: none; color: var(--arc); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
+.insp-link:hover { color: var(--ink); }
+.insp-link:focus-visible, .insp-subs .sub:focus-visible, .insp-sub-row:focus-visible, .insp-copy:focus-visible { outline: 2px solid var(--arc); outline-offset: 2px; }
+
+/* Attention strip (H1, D3): the red frame of a needs-you card, an icon and the reason, the exact tool call, where to answer. */
+.insp-attn { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid color-mix(in srgb, var(--alert) 55%, transparent); background: color-mix(in srgb, var(--alert) 6%, transparent); box-shadow: inset 0 0 28px color-mix(in srgb, var(--alert) 18%, transparent); }
+.insp-attn-head { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--alert); font: 600 13px/20px var(--f-body); }
+.insp-attn-head .ic { width: 16px; height: 16px; flex: none; }
+.insp-attn-reason { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.insp-attn-wait { display: inline-flex; align-items: baseline; gap: 8px; flex: none; margin-left: auto; }
+.insp-attn-timer { min-width: 4ch; text-align: right; font: 400 13px/20px var(--f-mono); }
+.insp-attn-tool { margin: 0; padding-left: 24px; font: 400 13px/20px var(--f-mono); color: var(--ink); overflow-wrap: anywhere; }
+.insp-attn-where { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--ink); font: 400 13px/20px var(--f-body); }
+.insp-attn-icon { display: flex; color: var(--ink-2); }
+.insp-attn-icon .ic { width: 16px; height: 16px; }
+.insp-overview:not([data-folded=true]) .insp-card[data-attention=true] .insp-now { display: none; }
+
+/* Now line (H2): the card's now line, with the summary allowed to wrap. */
+.insp-now .now { height: auto; min-height: 24px; margin-top: 0; align-items: flex-start; }
+.insp-now .now > :first-child { padding-top: 2px; }
+.insp-now .now-n { line-height: 20px; }
+.insp-now .now-s.trunc { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.insp-overview[data-folded=true] .insp-now .now-s.trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.insp-now-text { margin: 0; }
+
+/* Facts grid (H3 to H5, H7): the three meters on four fixed columns, then the time facts in two columns. */
+.insp-facts { display: flex; flex-direction: column; gap: 8px; }
+.insp-meters.meters { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.insp-meters .meter { display: grid; grid-template-columns: minmax(0, 1fr) 64px 144px; column-gap: 8px; row-gap: 4px; align-items: baseline; }
+.insp-meters .ml { grid-column: 1; grid-row: 1; }
+.insp-meters .mv { grid-column: 2; grid-row: 1; }
+.insp-meters .mn { grid-column: 3; grid-row: 1; min-height: 16px; }
+.insp-meters .bar { grid-column: 1 / -1; grid-row: 2; }
+.insp-meters .msplit { display: none; }
+.insp-meters .m-tok > span:not([class]) { display: none; }
+.insp-meters .m-cr .mn { display: none; }
+.insp-fact-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 0; }
+.insp-fact { display: flex; flex-direction: column; min-width: 0; margin: 0; }
+.insp-fact[hidden] { display: none; }
+.insp-fact[data-wide=true] { grid-column: 1 / -1; }
+.insp-fact dt { color: var(--ink-3); }
+.insp-fact-d { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; min-height: 20px; margin: 0; font: 400 13px/20px var(--f-mono); color: var(--ink); }
+.insp-fact-v { white-space: nowrap; }
+.insp-fact[data-wide=true] .insp-fact-v { white-space: normal; overflow-wrap: anywhere; }
+.insp-fact-n { font: 400 11px/16px var(--f-mono); color: var(--ink-2); white-space: nowrap; }
+.insp-fact[data-lvl=warn] .insp-fact-v, .insp-fact[data-lvl=hot] .insp-fact-v { color: var(--amber); }
+.insp-fact[data-part=folder] { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; }
+.insp-fact[data-part=folder] > dt, .insp-fact[data-part=folder] > dd { grid-column: 1; }
+.insp-copy { grid-column: 2; grid-row: 1 / span 2; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; color: var(--ink-2); background: transparent; font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+.insp-copy:hover { color: var(--ink); border-color: var(--arc-35); }
+
+.insp-activity { display: flex; align-items: center; gap: 12px; }
+.insp-activity .label { color: var(--ink-3); flex: none; }
+.insp-activity .activity { column-gap: 8px; }
+
+/* Subagent list (H6): the card's rows on two lines, each a button that opens that subagent here. */
+.insp-subs { display: flex; flex-direction: column; gap: 4px; }
+.insp-subs-head { margin: 0; color: var(--ink-3); }
+.insp-subs .subs { margin-top: 0; padding-top: 0; border-top: 0; }
+.insp-subs .sub { grid-template-columns: 14px minmax(0, 1fr) 48px 40px auto; grid-template-rows: auto auto; gap: 0 8px; align-items: start; height: auto; min-height: 44px; padding: 4px 8px 4px calc((var(--d, 1) - 1) * 20px + 8px); cursor: pointer; }
+.insp-subs .sub + .sub { border-top: 1px solid var(--line); }
+.insp-subs .sub:hover { background: var(--arc-06); color: var(--ink); }
+.insp-subs .sub[data-d="2"]::before, .insp-subs .sub[data-d="3"]::before { top: 8px; }
+.insp-subs .sub-g { grid-column: 1; grid-row: 1; padding-top: 2px; }
+.insp-subs .sub-label { grid-column: 2 / 5; grid-row: 1; }
+.insp-subs .sub-s { grid-column: 5; grid-row: 1; align-items: baseline; }
+.insp-subs .sub-m { grid-column: 2; grid-row: 2; display: block; }
+.insp-subs .sub-k { grid-column: 3; grid-row: 2; display: block; }
+.insp-subs .sub-c { grid-column: 4; grid-row: 2; display: block; }
+.insp-subs .sub-n.trunc { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
+.insp-subs .sub-more { padding-left: 8px; }
+.insp-sub-lite { display: flex; flex-direction: column; }
+.insp-sub-row { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); text-align: left; }
+.insp-sub-row:hover { background: var(--arc-06); }
+.insp-sub-d { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Unfolded by a needs-you alone (data-more=false): status, title and the attention strip; Details adds the rest. */
+.insp-overview[data-more=false] :is(.insp-prov, .insp-model, .insp-meta, .insp-crumbs, .insp-facts, .insp-activity, .insp-subs) { display: none; }
+/* Before the conversation opens the overview may take most of the panel (the gate under it is small). */
+.insp:not(:has(> .insp-conv:not([hidden]))) { grid-template-rows: auto fit-content(calc(100% - 120px)) minmax(0, 1fr) fit-content(50%); }
+.insp-overview { padding-bottom: 12px; }
+.insp-overview[data-folded=true] { padding-bottom: 8px; }
 
 .insp-note { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .insp-warn { color: var(--amber); }
 .insp-conn { color: var(--amber); }
-.insp-gate { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; flex: none; }
+.insp-gate { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; align-self: start; min-height: 0; padding: 12px var(--insp-pad) var(--insp-pad); }
 
 .insp-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--arc-35); color: var(--arc); background: var(--arc-06); font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; }
-.insp-btn:hover:not(:disabled) { background: var(--arc-15); }
-.insp-btn:disabled { color: var(--ink-3); border-color: var(--line); background: transparent; cursor: not-allowed; }
+.insp-btn:hover:not(:disabled, [aria-disabled=true]) { background: var(--arc-15); }
+.insp-btn:disabled, .insp-btn[aria-disabled=true] { color: var(--ink-3); border-color: var(--line); background: transparent; cursor: not-allowed; }
 
-.insp-conv { display: flex; flex-direction: column; gap: 8px; min-height: 120px; flex: 1 1 200px; }
-.insp-state { color: var(--ink-2); }
+.insp-pair { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-height: 0; overflow-y: auto; padding: 12px var(--insp-pad) var(--insp-pad); }
+.insp-pair-title { margin: 0; font: 600 15px/20px var(--f-body); }
+.insp-pair-command { padding: 8px 12px; max-width: 100%; border: 1px solid var(--line); overflow-wrap: anywhere; }
+.insp-pair .insp-pair-code { min-height: 44px; }
+
+.insp-conv { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px var(--insp-pad) var(--insp-pad); }
+.insp:has(> .insp-footer:not([hidden])) > .insp-conv { padding-bottom: 12px; }
+.insp-conv-head { display: flex; align-items: center; gap: 8px; flex: none; }
+.insp-log-head { flex: none; min-width: 0; }
+.insp-log-head:empty { display: none; }
+.insp-state { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--ink-2); }
 .insp-state[data-state=error] { color: var(--alert); }
 .insp-state[data-state=partial] { color: var(--amber); }
-.insp-older { align-self: flex-start; }
-.insp-log { position: relative; flex: 1; min-height: 80px; margin: 0; padding: 0; list-style: none; overflow-y: auto; overflow-anchor: none; border: 1px solid var(--line); }
+.insp-history-actions { flex: none; }
+.insp-log { position: relative; flex: 1 1 0; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; overflow-anchor: none; border: 1px solid var(--line); }
 .insp-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .insp-row[data-kind=user] { border-left: 2px solid var(--arc); }
 .insp-row[data-kind=tool] { color: var(--ink-2); font-family: var(--f-mono); font-size: 11px; line-height: 16px; }
@@ -38,6 +165,11 @@
 .insp-text { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
 .insp-trunc { font-size: 11px; line-height: 16px; color: var(--ink-3); }
 
+/* Docked footer: interaction cards stay reachable while the log scrolls. Capped at half the panel, then it scrolls. */
+.insp-footer { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow-y: auto; padding: 12px var(--insp-pad) var(--insp-pad); background: var(--deep); border-top: 1px solid var(--line); }
+.insp-footer[data-alert=true] { border-top: 2px solid var(--alert); }
+.insp-footer-alert { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--alert); font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; }
+.insp-footer-alert .ic { width: 16px; height: 16px; }
 .insp-interaction { display: flex; flex-direction: column; gap: 12px; flex: none; }
 .insp-req { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--line); }
 .insp-req[data-kind=question], .insp-req[data-kind=permission] { border-color: color-mix(in srgb, var(--alert) 55%, transparent); }
@@ -52,6 +184,7 @@
 .insp-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .insp-send { align-self: flex-start; }
 .insp-deliveries { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.insp-notices:empty, .insp-deliveries:empty { display: none; }
 .insp-delivery { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ink-2); overflow-wrap: anywhere; }
 .insp-delivery[data-status=acknowledged] .label { color: var(--ok); }
 .insp-delivery[data-status=rejected] .label { color: var(--alert); }

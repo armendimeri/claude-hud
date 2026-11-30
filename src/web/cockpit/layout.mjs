@@ -1,293 +1,196 @@
-// Pure keyed layout for the cockpit scene (P2). No DOM, no Three.js: it is unit-tested in Node.
+// World units, y up, +z towards the default camera. The rules (also in handoffs/P2-01.md "Round 2"):
 //
-// World units: a session node is about 1.8 wide. The ground plane is x/z; y is up.
-//
-// Rules that make the scene stable:
-//  - A project owns one *cluster slot* and a session owns one *member slot*. Both are a fixed function of the slot
-//    number, so a slot never moves. A new project or session takes the lowest free slot.
-//  - Slots are kept for as long as the key exists. When a key disappears its slot is freed, and its old slot is kept
-//    in a bounded history so a key that comes straight back (a session that ended and was resumed) gets it again if it
-//    is still free.
-//  - A child (subagent, folded group) sits at a fixed offset from its parent, chosen by a per-parent child index.
-//  - Incoming groups and sessions in one update are sorted (first render stable) before slots are given out.
-
-export const WORLD = Object.freeze({
-  clusterRing0: 20,        // radius of the first ring of project clusters
-  clusterRingStep: 21,
-  memberRing0: 5.4,        // radius of a cluster's first member ring
-  memberRingStep: 3.9,
-  memberCap0: 6,           // members on ring 0; ring n holds memberCap0 * (n + 1)
-  childStep: 3.1,          // distance from a parent to its first child
-  childLateral: 2.4,
-  maxDepth: 6,
+//  1. HUB. This PC sits at the origin. Nothing else comes within ORBIT.hubClear of it.
+//  2. PROJECTS sit as platforms on one orbit around the hub, evenly spaced. With N projects, project i (in project
+//     order) sits at angle θi = π/2 − (i − (N−1)/2)·2π/N, i.e. x = R·cos θ, z = R·sin θ. N = 1 puts the platform straight
+//     in front of the hub (balanced left/right), N = 2 puts them left and right, N = 3 makes a triangle with one in front.
+//     Project order is first-seen order; newcomers in one update are sorted by key. Positions re-space when the set
+//     of projects changes (the scene animates the move); a project's place in the order never changes while it lives.
+//  3. ORBIT RADIUS R = max(hubClear + Rmax, (2·Rmax + gap) / (2·sin(π/N))) for N ≥ 2, and hubClear + Rmax for N = 1,
+//     where Rmax is the largest platform radius. Neighbouring platforms are therefore at least `gap` apart.
+//  4. PLATFORM RADIUS = slotRing[outermost ring in use] + platformPad. Every platform uses the same slot pattern.
+//  5. SESSION SLOTS. Root members (sessions and folded "+n idle" chips) take the lowest free slot in their platform,
+//     in start order, and keep it while they live (a returning key gets its old slot back when free). Ring k holds
+//     slotCap[k] slots; slot j of ring k sits at angle φ = π/2 + order(j)·2π/cap (+ half a step on odd rings) at radius
+//     slotRing[k], where order() is a bit-reversal spread so the first slots are far apart (0 = front, 1 = back, ...).
+//  6. TIERS. Sessions stand on the platform (tier 0, crystal at tierY[0]). Subagents float on a separate tier above
+//     their parent: depth d at y = tierY[min(d, 3)]. A child takes the lowest free child index under its parent and
+//     sits straight above the parent, offset sideways by s·childStep (s = 0, −1, +1, −2, +2; a second row behind).
+//     Folded "+n finished" chips are children too.
+//  7. LABELS. A project's name goes outside its platform, on the side away from the hub (rule in holo.mjs).
+export const ORBIT = Object.freeze({
+  hubClear: 5.2,
+  gap: 5,
+  slotRing: [4.2, 7.4, 10.6],
+  slotCap: [6, 12, 18],
+  platformPad: 2.3,
+  tierY: [1.7, 4.6, 6.8, 8.6],
+  childStep: 1.6,
   historyLimit: 256,
-  groupHistoryLimit: 64,
+  maxDepth: 4,
 });
 
 const TAU = Math.PI * 2;
-const codeUnitOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-/** Bit-reversal order over 0..count-1, so the first slots of a ring are far apart (two sit opposite each other). */
-function spreadOrder(count) {
+const byCode = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const spreadCache = new Map();
+/** Bit-reversal order of 0..n-1 (first slots far apart). */
+export function spread(n) {
+  if (spreadCache.has(n)) return spreadCache.get(n);
   let bits = 0;
-  while (2 ** bits < count) bits++;
-  const order = [];
+  while (2 ** bits < n) bits++;
+  const out = [];
   for (let i = 0; i < 2 ** bits; i++) {
     let r = 0;
     for (let b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
-    if (r < count) order.push(r);
+    if (r < n) out.push(r);
   }
-  return order;
+  spreadCache.set(n, out);
+  return out;
 }
-const spreadCache = new Map();
-function spread(count) {
-  if (!spreadCache.has(count)) spreadCache.set(count, spreadOrder(count));
-  return spreadCache.get(count);
+export const slotCapacity = ring => ORBIT.slotCap[ring] ?? 6 * (ring + 1);
+const slotRadius = ring => ORBIT.slotRing[ring] ?? ORBIT.slotRing[2] + (ring - 2) * 3.2;
+function ringOf(slot) {
+  let ring = 0, cap = slotCapacity(ring);
+  while (slot >= cap) { slot -= cap; cap = slotCapacity(++ring); }
+  return { k: ring, j: slot, cap };
 }
-
-/** Which ring a cluster slot falls on and its position inside that ring. Ring n holds 2 + 4n slots. */
-function clusterRingOf(slot) {
-  let ring = 0, start = 0;
-  for (;; ring++) {
-    const cap = 2 + 4 * ring;
-    if (slot < start + cap) return { ring, cap, index: slot - start };
-    start += cap;
-  }
+/** Offset of a session slot from its platform centre. */
+export function slotOffset(slot) {
+  const { k, j, cap } = ringOf(slot);
+  const a = Math.PI / 2 + spread(cap)[j] * TAU / cap + (k % 2 ? Math.PI / cap : 0);
+  const r = slotRadius(k);
+  return { x: Math.cos(a) * r, z: Math.sin(a) * r, ring: k };
 }
-/** Fixed centre of a project cluster. Pure function of the slot number. */
-export function clusterSlotPosition(slot) {
-  const { ring, cap, index } = clusterRingOf(slot);
-  const j = spread(cap)[index];
-  const step = TAU / cap;
-  // Ring 0 starts to the left (180 degrees). Odd rings are rotated half a step so they never line up with ring 0.
-  const angle = Math.PI + j * step + (ring % 2 ? step / 2 : 0);
-  const radius = WORLD.clusterRing0 + ring * WORLD.clusterRingStep;
-  return { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius * 0.62 };
+/** Offset of a child from its parent (horizontal only; the height comes from the tier). */
+export function childOffset(index) {
+  // Children stack straight up on the tier above their parent. One child sits exactly above it; more spread
+  // sideways along x in steps of childStep (0, −1, +1, −2, +2 ...); from the sixth child on, a second row
+  // sits childStep further back (−z). Straight risers make "raised above its parent" readable at a glance.
+  const row = Math.floor(index / 5), j = index % 5;
+  const s = Math.ceil(j / 2) * (j % 2 ? -1 : 1);
+  return { x: s * ORBIT.childStep, z: -row * ORBIT.childStep };
 }
-
-/** Ring and angle of a member slot inside its cluster. */
-function memberRingOf(slot) {
-  let ring = 0, start = 0;
-  for (;; ring++) {
-    const cap = WORLD.memberCap0 * (ring + 1);
-    if (slot < start + cap) return { ring, cap, index: slot - start };
-    start += cap;
-  }
-}
-/** Offset of a member slot from its cluster centre. Pure function of the slot number. */
-export function memberSlotOffset(slot) {
-  const { ring, cap, index } = memberRingOf(slot);
-  const j = spread(cap)[index];
-  const step = TAU / cap;
-  const angle = -Math.PI / 2 + j * step + (ring % 2 ? step / 2 : 0);
-  const radius = WORLD.memberRing0 + ring * WORLD.memberRingStep;
-  return { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius * 0.82, ring, angle };
-}
-const childDirCache = new Map();
-/**
- * Direction in which the first child of a root member sits: the one that keeps it farthest from every other member
- * slot of the first three rings. Depends only on the slot number, so it never changes while the parent keeps its slot.
- */
-function childDirection(slot) {
-  if (childDirCache.has(slot)) return childDirCache.get(slot);
-  const me = memberSlotOffset(slot), others = [];
-  for (let i = 0; i < WORLD.memberCap0 * 6; i++) if (i !== slot) others.push(memberSlotOffset(i));
-  let best = null;
-  for (let deg = 0; deg < 360; deg += 15) {
-    const dx = Math.cos(rad(deg)), dz = Math.sin(rad(deg));
-    const px = me.x + dx * WORLD.childStep, pz = me.z + dz * WORLD.childStep;
-    const room = Math.min(...others.map(o => Math.hypot(o.x - px, o.z - pz)));
-    // Prefer the outward direction when the room is about the same.
-    const outward = (dx * me.x + dz * me.z) / (Math.hypot(me.x, me.z) || 1);
-    const score = room + outward * 0.3;
-    if (!best || score > best.score) best = { score, dx, dz };
-  }
-  const result = { dx: best.dx, dz: best.dz };
-  childDirCache.set(slot, result);
-  return result;
-}
-const rad = deg => deg * Math.PI / 180;
-
-/** Radius of the platform under a cluster whose outermost occupied member ring is `ring`. */
-export const platformRadius = ring => WORLD.memberRing0 + ring * WORLD.memberRingStep + 3.8;
-
-function lowestFree(used) {
-  let slot = 0;
-  while (used.has(slot)) slot++;
-  return slot;
-}
-function remember(history, key, slot, limit) {
-  history.delete(key);
-  history.set(key, slot);
-  while (history.size > limit) history.delete(history.keys().next().value);
+export const platformRadius = ring => slotRadius(ring) + ORBIT.platformPad;
+/** Angle of project i of n on the orbit. */
+export const orbitAngle = (i, n) => Math.PI / 2 - (i - (n - 1) / 2) * TAU / n;
+export function orbitRadius(n, rMax) {
+  const near = ORBIT.hubClear + rMax;
+  return n <= 1 ? near : Math.max(near, (2 * rMax + ORBIT.gap) / (2 * Math.sin(Math.PI / n)));
 }
 
-/**
- * Create a layout allocator.
- *
- * `update({groups, entities})` takes
- *   groups   [{key}]
- *   entities [{key, groupKey, parentKey|null, sortKey, kind}]   (sortKey: start time, ties broken by key)
- * and returns {groups: Map, nodes: Map, bounds, issues}. Positions are in world units.
- */
+function lowestFree(used) { let i = 0; while (used.has(i)) i++; return i; }
+function remember(map, key, value) { map.delete(key); map.set(key, value); while (map.size > ORBIT.historyLimit) map.delete(map.keys().next().value); }
+
 export function createLayout() {
-  const groupSlot = new Map();          // groupKey -> cluster slot
-  const groupHistory = new Map();       // groupKey -> slot it last held
-  const memberSlot = new Map();         // entityKey -> member slot (depth 0 members only)
-  const memberHistory = new Map();      // entityKey -> slot it last held
-  const childIndex = new Map();         // entityKey -> child index under its parent
-  const childHistory = new Map();       // entityKey -> index it last held
+  const order = [];                       // project keys in first-seen order
+  const slotOf = new Map(), slotHistory = new Map(), groupOf = new Map();
+  const childOf = new Map(), childHistory = new Map(), ownerOf = new Map();
   let first = true;
 
   function update({ groups = [], entities = [] }) {
     const issues = [];
     const byKey = new Map();
-    for (const e of entities) if (!byKey.has(e.key)) byKey.set(e.key, e);   // a repeated key keeps its first record
-
-    // ---- parents: resolve relationships defensively ----
+    for (const e of entities) if (!byKey.has(e.key)) byKey.set(e.key, e);
+    // Parents, defensively (same rules as createLayout): unknown, cross-project or cyclic parents become roots.
     const parentOf = new Map();
     for (const e of byKey.values()) {
-      let parent = e.parentKey && byKey.has(e.parentKey) && e.parentKey !== e.key ? e.parentKey : null;
-      if (e.parentKey && !parent) issues.push({ type: 'orphan', key: e.key });
-      if (parent && byKey.get(parent).groupKey !== e.groupKey) { issues.push({ type: 'cross-group-parent', key: e.key }); parent = null; }
-      parentOf.set(e.key, parent);
+      let p = e.parentKey && e.parentKey !== e.key && byKey.has(e.parentKey) ? e.parentKey : null;
+      if (e.parentKey && !p) issues.push({ type: 'orphan', key: e.key });
+      if (p && byKey.get(p).groupKey !== e.groupKey) { issues.push({ type: 'cross-group-parent', key: e.key }); p = null; }
+      parentOf.set(e.key, p);
     }
-    // Break cycles: the member that closes the loop becomes a root.
     for (const e of byKey.values()) {
       const seen = new Set([e.key]);
-      for (let k = parentOf.get(e.key); k; k = parentOf.get(k)) {
-        if (seen.has(k)) { parentOf.set(e.key, null); issues.push({ type: 'cycle', key: e.key }); break; }
-        seen.add(k);
-      }
+      for (let k = parentOf.get(e.key); k; k = parentOf.get(k)) { if (seen.has(k)) { parentOf.set(e.key, null); issues.push({ type: 'cycle', key: e.key }); break; } seen.add(k); }
     }
-    const depthOf = new Map();
-    const depth = key => {
-      if (depthOf.has(key)) return depthOf.get(key);
-      const p = parentOf.get(key);
-      const d = p ? depth(p) + 1 : 0;
-      depthOf.set(key, d);
-      return d;
-    };
+    const depthCache = new Map();
+    const depth = k => { if (depthCache.has(k)) return depthCache.get(k); const p = parentOf.get(k); const d = p ? depth(p) + 1 : 0; depthCache.set(k, d); return d; };
 
-    // ---- release what is gone ----
-    const liveGroups = new Set(groups.map(g => g.key));
-    for (const e of byKey.values()) liveGroups.add(e.groupKey);
-    for (const [key, slot] of groupSlot) if (!liveGroups.has(key)) { groupSlot.delete(key); remember(groupHistory, key, slot, WORLD.groupHistoryLimit); }
-    for (const [key, slot] of memberSlot) if (!byKey.has(key) || parentOf.get(key)) { memberSlot.delete(key); remember(memberHistory, key, slot, WORLD.historyLimit); }
-    for (const [key, index] of childIndex) if (!byKey.has(key) || !parentOf.get(key)) { childIndex.delete(key); remember(childHistory, key, index, WORLD.historyLimit); }
+    // Projects: keep first-seen order, drop the departed, append newcomers sorted.
+    const live = new Set(groups.map(g => g.key));
+    for (const e of byKey.values()) live.add(e.groupKey);
+    for (let i = order.length - 1; i >= 0; i--) if (!live.has(order[i])) order.splice(i, 1);
+    for (const key of [...live].filter(k => !order.includes(k)).sort(byCode)) order.push(key);
 
-    // ---- groups: stable sort of the newcomers, then the lowest free slot ----
-    const newGroups = [...liveGroups].filter(key => !groupSlot.has(key)).sort(codeUnitOrder);
-    const usedClusters = new Set(groupSlot.values());
-    const wantedSlot = key => { const old = groupHistory.get(key); return old != null && !usedClusters.has(old) ? old : lowestFree(usedClusters); };
-    for (const key of newGroups) {
-      const slot = wantedSlot(key);
-      usedClusters.add(slot);
-      groupSlot.set(key, slot);
-      groupHistory.delete(key);
+    // Session slots per platform.
+    for (const [key, slot] of slotOf) if (byKey.get(key)?.groupKey !== groupOf.get(key) || parentOf.get(key)) {
+      slotOf.delete(key); groupOf.delete(key); remember(slotHistory, key, slot);
     }
-
-    // ---- members (depth 0) per group ----
+    for (const [key, idx] of childOf) if (!byKey.has(key) || parentOf.get(key) !== ownerOf.get(key)) {
+      childOf.delete(key); ownerOf.delete(key); remember(childHistory, key, idx);
+    }
+    const sortOrder = (a, b) => (a.sortKey ?? 0) - (b.sortKey ?? 0) || byCode(a.key, b.key);
     const byGroup = new Map();
-    for (const e of byKey.values()) {
-      if (!byGroup.has(e.groupKey)) byGroup.set(e.groupKey, []);
-      byGroup.get(e.groupKey).push(e);
-    }
-    const order = (a, b) => (a.sortKey ?? 0) - (b.sortKey ?? 0) || codeUnitOrder(a.key, b.key);
+    for (const e of byKey.values()) { if (!byGroup.has(e.groupKey)) byGroup.set(e.groupKey, []); byGroup.get(e.groupKey).push(e); }
     for (const list of byGroup.values()) {
-      const used = new Set();
-      for (const e of list) if (memberSlot.has(e.key)) used.add(memberSlot.get(e.key));
-      for (const e of list.filter(x => !parentOf.get(x.key) && !memberSlot.has(x.key)).sort(order)) {
-        const old = memberHistory.get(e.key);
+      const used = new Set(list.filter(e => slotOf.has(e.key)).map(e => slotOf.get(e.key)));
+      for (const e of list.filter(x => !parentOf.get(x.key) && !slotOf.has(x.key)).sort(sortOrder)) {
+        const old = slotHistory.get(e.key);
         const slot = old != null && !used.has(old) ? old : lowestFree(used);
-        used.add(slot);
-        memberSlot.set(e.key, slot);
-        memberHistory.delete(e.key);
+        used.add(slot); slotOf.set(e.key, slot); groupOf.set(e.key, e.groupKey); slotHistory.delete(e.key);
       }
     }
-    // ---- children per parent ----
-    const kidsOf = new Map();
-    for (const e of byKey.values()) {
-      const p = parentOf.get(e.key);
-      if (!p) continue;
-      if (!kidsOf.has(p)) kidsOf.set(p, []);
-      kidsOf.get(p).push(e);
-    }
-    for (const list of kidsOf.values()) {
-      const used = new Set();
-      for (const e of list) if (childIndex.has(e.key)) used.add(childIndex.get(e.key));
-      for (const e of list.filter(x => !childIndex.has(x.key)).sort(order)) {
+    const kids = new Map();
+    for (const e of byKey.values()) { const p = parentOf.get(e.key); if (p) { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(e); } }
+    for (const list of kids.values()) {
+      const used = new Set(list.filter(e => childOf.has(e.key)).map(e => childOf.get(e.key)));
+      for (const e of list.filter(x => !childOf.has(x.key)).sort(sortOrder)) {
         const old = childHistory.get(e.key);
-        const index = old != null && !used.has(old) ? old : lowestFree(used);
-        used.add(index);
-        childIndex.set(e.key, index);
-        childHistory.delete(e.key);
+        const idx = old != null && !used.has(old) ? old : lowestFree(used);
+        used.add(idx); childOf.set(e.key, idx); ownerOf.set(e.key, parentOf.get(e.key)); childHistory.delete(e.key);
       }
     }
 
-    // ---- positions ----
-    const groupOut = new Map();
-    for (const [key, slot] of groupSlot) groupOut.set(key, { key, slot, ...clusterSlotPosition(slot), ring: 0, radius: platformRadius(0) });
+    // Platform sizes, then the orbit.
+    const ringUsed = new Map();
+    for (const e of byKey.values()) if (!parentOf.get(e.key)) {
+      const r = slotOffset(slotOf.get(e.key)).ring;
+      ringUsed.set(e.groupKey, Math.max(ringUsed.get(e.groupKey) ?? 0, r));
+    }
+    const shown = order.filter(k => byGroup.has(k));
+    const radii = shown.map(k => platformRadius(ringUsed.get(k) ?? 0));
+    const rMax = Math.max(0, ...radii);
+    const R = shown.length ? orbitRadius(shown.length, rMax) : 0;
+    const platforms = new Map();
+    shown.forEach((key, i) => {
+      const angle = orbitAngle(i, shown.length);
+      platforms.set(key, { key, index: i, angle, x: Math.cos(angle) * R, z: Math.sin(angle) * R, radius: radii[i], ring: ringUsed.get(key) ?? 0 });
+    });
+
     const nodes = new Map();
     const place = key => {
       if (nodes.has(key)) return nodes.get(key);
-      const e = byKey.get(key);
-      const center = groupOut.get(e.groupKey);
-      const parent = parentOf.get(key);
-      let x, z, ring = 0;
-      if (!parent) {
-        const o = memberSlotOffset(memberSlot.get(key));
-        x = center.x + o.x; z = center.z + o.z; ring = o.ring;
-      } else {
-        const p = place(parent);
-        // Away from the neighbouring member slots (outward for deeper levels), fanned sideways by child index: 0, +1, -1, +2, -2 ...
-        let ux, uz;
-        if (p.slot != null) ({ dx: ux, dz: uz } = childDirection(p.slot));
-        else { ux = p.x - center.x; uz = p.z - center.z; const len = Math.hypot(ux, uz) || 1; ux /= len; uz /= len; }
-        const k = childIndex.get(key);
-        const lateral = Math.ceil(k / 2) * (k % 2 ? 1 : -1) * WORLD.childLateral;
-        const out = WORLD.childStep + 0.25 * Math.ceil(k / 2);
-        x = p.x + ux * out - uz * lateral;
-        z = p.z + uz * out + ux * lateral;
-        ring = p.ring;
-      }
-      const node = { key, x, z, depth: Math.min(depth(key), WORLD.maxDepth), groupKey: e.groupKey, parentKey: parent, slot: parent ? null : memberSlot.get(key), ring, orphan: !!e.parentKey && !parent };
+      const e = byKey.get(key), p = parentOf.get(key), plat = platforms.get(e.groupKey);
+      let x, z;
+      if (!p) { const o = slotOffset(slotOf.get(key)); x = plat.x + o.x; z = plat.z + o.z; }
+      else { const parent = place(p), o = childOffset(childOf.get(key)); x = parent.x + o.x; z = parent.z + o.z; }
+      const d = depth(key);
+      const node = { key, x, z, y: ORBIT.tierY[Math.min(d, ORBIT.tierY.length - 1)], depth: Math.min(d, ORBIT.maxDepth), tier: Math.min(d, 3), groupKey: e.groupKey, parentKey: p,
+        slot: p ? null : slotOf.get(key), child: p ? childOf.get(key) : null, orphan: !!e.parentKey && !p };
       nodes.set(key, node);
       return node;
     };
     for (const key of byKey.keys()) place(key);
-    for (const g of groupOut.values()) {
-      let ring = 0;
-      for (const n of nodes.values()) if (n.groupKey === g.key && !n.parentKey) ring = Math.max(ring, n.ring);
-      g.ring = ring;
-      g.radius = platformRadius(ring);
+
+    const bounds = { minX: -ORBIT.hubClear, maxX: ORBIT.hubClear, minZ: -ORBIT.hubClear, maxZ: ORBIT.hubClear, maxY: ORBIT.tierY[0] };
+    for (const g of platforms.values()) {
+      bounds.minX = Math.min(bounds.minX, g.x - g.radius); bounds.maxX = Math.max(bounds.maxX, g.x + g.radius);
+      bounds.minZ = Math.min(bounds.minZ, g.z - g.radius); bounds.maxZ = Math.max(bounds.maxZ, g.z + g.radius);
     }
-
-    const bounds = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
-    const grow = (x, z, r) => {
-      bounds.minX = Math.min(bounds.minX, x - r); bounds.maxX = Math.max(bounds.maxX, x + r);
-      bounds.minZ = Math.min(bounds.minZ, z - r * 0.82); bounds.maxZ = Math.max(bounds.maxZ, z + r * 0.82);
-    };
-    for (const g of groupOut.values()) if ([...nodes.values()].some(n => n.groupKey === g.key)) grow(g.x, g.z, g.radius);
-    for (const n of nodes.values()) grow(n.x, n.z, 1.4);
-    if (!nodes.size) Object.assign(bounds, { minX: -WORLD.clusterRing0, maxX: WORLD.clusterRing0, minZ: -WORLD.clusterRing0 * 0.6, maxZ: WORLD.clusterRing0 * 0.6 });
-
-    // Only groups that still hold something are returned: an empty group has nothing to draw.
-    for (const key of [...groupOut.keys()]) if (![...nodes.values()].some(n => n.groupKey === key)) groupOut.delete(key);
-    const wasFirst = first;
-    first = false;
-    return { groups: groupOut, nodes, bounds, issues, first: wasFirst };
+    for (const n of nodes.values()) {
+      bounds.minX = Math.min(bounds.minX, n.x); bounds.maxX = Math.max(bounds.maxX, n.x);
+      bounds.minZ = Math.min(bounds.minZ, n.z); bounds.maxZ = Math.max(bounds.maxZ, n.z);
+      bounds.maxY = Math.max(bounds.maxY, n.y);
+    }
+    const wasFirst = first; first = false;
+    return { groups: platforms, nodes, orbit: { radius: R, count: shown.length }, bounds, issues, first: wasFirst };
   }
-
   return {
     update,
-    /** Size of the retained state, for tests that check the history stays bounded. */
-    retained: () => ({ groups: groupSlot.size, members: memberSlot.size, children: childIndex.size,
-      groupHistory: groupHistory.size, memberHistory: memberHistory.size, childHistory: childHistory.size }),
+    retained: () => ({ projects: order.length, slots: slotOf.size, children: childOf.size, slotHistory: slotHistory.size, childHistory: childHistory.size }),
   };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 // Label placement (screen space). Pure so the "a waiting node always keeps its label" rule is a unit test.
 // ---------------------------------------------------------------------------------------------------------------
 
@@ -353,7 +256,14 @@ export function placeLabels(nodes, rect, blocks = []) {
   for (const { n } of queue) {
     const w = n.w, h = n.h || LABEL.height;
     let best = null;
-    for (const c of candidates(n, w, h, n.must)) {
+    const options = candidates(n, w, h, n.must);
+    if (n.must && w <= rect.w - 2 * m && h <= rect.h - 2 * m) {
+      // A node near an edge may have room beside it once the label is tucked inside the frame.
+      for (const c of options.slice()) options.push({
+        ...c, x: Math.max(m, Math.min(c.x, rect.w - w - m)), y: Math.max(m, Math.min(c.y, rect.h - h - m)),
+      });
+    }
+    for (const c of options) {
       const box = { x: c.x, y: c.y, w, h };
       const count = conflicts(box, n.key);
       if (count === 0) { best = { ...box, side: c.side, count }; break; }

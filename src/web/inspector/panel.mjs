@@ -9,13 +9,24 @@
 // Optional additive members (P3): `getDiscreet()` / `subscribeDiscreet(fn)` close the panel and drop everything
 // private when discreet turns on; `restoreFocus(selection)` lets the host focus the entity's compact row on close;
 // `onSelect` is not needed because the host owns selection.
+//
+// Optional additive members (inspector-ux P2): `openedBy: 'keyboard'|'pointer'` (the focus ring on the title shows only
+// for keyboard opens; `select(next, {openedBy})` repeats it), `onWidth(width)` called with 'normal' or 'wide' when the
+// Wide toggle changes (also announced as a bubbling `inspwidth` event on the panel root; the choice is remembered in
+// `prefs.inspWidth`).
+//
+// Optional additive members (inspector-ux P3): `components` (the card components from `createOverviewComponents()`; the
+// overview draws plain text without it) and `onSelect(selection)`, called after a subagent row or breadcrumb link in the
+// overview selected another entity (the panel has already switched; the root also dispatches a bubbling `inspselect`).
 import { createLifetime } from '../components/lifetime.mjs';
 import { h, setAttr, show, txt } from '../components/dom.mjs';
-import { fmtDur, fmtPct, fmtTok, plural, provLetter, provName, shortModel } from '../components/format.mjs';
-import { icon, statusTag } from '../components/status.mjs';
-import { viewStatus } from '../components/sessions.mjs';
-import { headline } from '../data/selectors.mjs';
+import { prefs } from '../components/preferences.mjs';
+import { plural } from '../components/format.mjs';
+import { icon } from '../components/status.mjs';
 import { createInspectorController, keyOf, questionComplete, reasonText } from './state.mjs';
+import { createOverview, createOverviewComponents } from './overview.mjs';
+
+export { createOverviewComponents };
 
 const WHO = { user: 'You', assistant: 'Assistant', tool: 'Tool' };
 const SHEET_QUERY = '(max-width: 599px)';
@@ -30,75 +41,101 @@ export function findEntity(snapshot, selection) {
   return sub ? { kind: 'sub', session, item: sub } : null;
 }
 
-/** The public card: header, status and current activity. Used by the inspector and reusable by card views. */
-export function createEntityCard() {
-  const title = h('h2', { class: 'insp-title', tabindex: '-1' });
-  const status = statusTag();
-  const prov = h('span', { class: 'chip prov insp-prov' });
-  const meta = h('p', { class: 'insp-meta mono' });
-  const now = h('p', { class: 'insp-now' });
-  const vitals = h('p', { class: 'insp-vitals mono' });
-  const el = h('div', { class: 'insp-card' }, h('div', { class: 'insp-chips' }, status.el, prov), title, meta, now, vitals);
-  return {
-    el, title,
-    set(entity, serverTime) {
-      if (!entity) {
-        txt(title, 'No longer in the live snapshot'); status.set('ended', null, 'Gone'); show(prov, false);
-        txt(meta, 'It may have ended or been removed.'); txt(now, ''); txt(vitals, ''); title.removeAttribute('title');
-        return;
-      }
-      const { item, session, kind } = entity;
-      const name = kind === 'sub' ? (item.description || item.type || 'Subagent') : (item.title || 'Untitled session');
-      txt(title, name); setAttr(title, 'title', name);
-      const state = kind === 'sub' ? (item.state === 'running' ? 'running' : 'done') : viewStatus(item);
-      status.set(state);
-      show(prov, true);
-      prov.dataset.p = item.provider || 'unknown'; txt(prov, provName(item.provider));
-      txt(meta, [kind === 'sub' ? 'Subagent of ' + (session.title || 'session') : session.project, shortModel(item.model || item.modelRaw), session.branch || null]
-        .filter(Boolean).join(' · '));
-      const tool = item.currentTool;
-      let line;
-      if (kind === 'session' && item.status === 'needs-you') {
-        line = (item.needsYou?.reason || 'Needs you') + (item.needsYou?.since ? ' · ' + fmtDur(serverTime - item.needsYou.since) : '');
-      } else if (tool) {
-        line = [tool.name, tool.summary].filter(Boolean).join(' · ') + (tool.since ? ' · ' + fmtDur(serverTime - tool.since) : '');
-      } else if (state === 'agents') line = plural(item.agentsRunning, 'subagent running', 'subagents running');
-      else if (state === 'busy' || state === 'running') line = 'Working between tools';
-      else line = state === 'ended' || state === 'done' ? 'Finished' : 'Idle';
-      txt(now, line);
-      const ctx = item.context, tokens = headline(item.tokens);
-      txt(vitals, `Context ${ctx ? fmtPct(ctx.pct) : 'unknown'} · Tokens ${fmtTok(tokens)}`);
-    },
-  };
-}
-
 export function mountInspector(host, options) {
-  const { selection, store, client, onClose = () => {}, signal: outer, getDiscreet, subscribeDiscreet, restoreFocus } = options;
+  const { selection, store, client, onClose = () => {}, signal: outer, getDiscreet, subscribeDiscreet, restoreFocus, onWidth, onSelect, components } = options;
   const doc = host.ownerDocument;
   const lifetime = createLifetime();
-  const controller = createInspectorController({ client, signal: lifetime.signal, onChange: schedule });
+  const controller = createInspectorController({ client, signal: lifetime.signal, onChange: schedule, catchUpMs: 5000 });
   let closed = false, renderQueued = false;
   let opener = doc.activeElement && doc.activeElement !== doc.body && !host.contains(doc.activeElement) ? doc.activeElement : null;
   let lastSignature = null;
 
   // ---- skeleton ---------------------------------------------------------------------------------------------------
-  const card = createEntityCard();
+  const summary = createOverview({ components, lifetime, now: () => store.getServerTime?.() ?? 0, onSelect: selectFromOverview });
   const closeButton = h('button', { class: 'insp-close', type: 'button', 'aria-label': 'Close inspector', on: { click: () => close('close') } }, icon('close'));
-  const backButton = h('button', { class: 'insp-back', type: 'button', on: { click: () => close('back') } }, 'Back to map');
+  const backButton = h('button', { class: 'insp-back', type: 'button', 'data-part': 'back', on: { click: () => close('back') } }, icon('back'), h('span', { text: 'Back to map' }));
+  const wideButton = h('button', { class: 'insp-wide', type: 'button', 'data-part': 'wide', 'aria-pressed': 'false',
+    on: { click: () => setWidth(width === 'wide' ? 'normal' : 'wide') } }, icon('check'), h('span', { text: 'Wide' }));
+  const foldButton = h('button', { class: 'insp-fold', type: 'button', 'data-part': 'fold', 'aria-expanded': 'false', hidden: true,
+    on: { click: () => { if (detailsOpen) { detailsOpen = false; attentionOpen = false; } else detailsOpen = true; renderFold(); } } }, h('span', { text: 'Details' }), icon('chevron'));
+  const hideButton = h('button', { class: 'insp-hide', type: 'button', 'data-part': 'hide', on: { click: () => {
+    focusConversation = false;
+    controller.hide();
+    render();
+    openButton.focus({ preventScroll: true });
+  } } }, icon('eye-off'), h('span', { text: 'Hide conversation' }));
   const connection = h('p', { class: 'insp-note insp-conn', role: 'status', hidden: true });
-  const openButton = h('button', { class: 'insp-btn insp-open', type: 'button', on: { click: () => controller.open() } }, 'Show conversation');
+  const openButton = h('button', { class: 'insp-btn insp-open', type: 'button', on: { click: () => {
+    focusConversation = true;
+    controller.open();
+  } } }, 'Show conversation');
   const openNote = h('p', { class: 'insp-note', text: 'Reads this session’s private conversation on this PC.' });
   const gate = h('div', { class: 'insp-gate' }, openButton, openNote);
   const state = h('div', { class: 'insp-state', role: 'status' });
+  const stateMessage = h('span');
+  const reload = h('button', { class: 'insp-btn', type: 'button', hidden: true, on: { click: () => {
+    focusConversation = true;
+    controller.reload();
+  } } });
+  state.append(stateMessage, reload);
   const older = h('button', { class: 'insp-btn insp-older', type: 'button', hidden: true, on: { click: () => controller.loadOlder() } }, 'Load earlier messages');
+  const logHead = h('div', { class: 'insp-log-head', 'data-part': 'log-head' });   // empty: P5 pins the Last prompt strip here
   const list = h('ol', { class: 'insp-log', role: 'log', 'aria-label': 'Conversation', tabindex: '0' });
+  const latest = h('button', { class: 'insp-btn insp-latest', type: 'button', hidden: true, on: { click: () => {
+    if (controller.history().detached) {
+      focusConversation = true;
+      controller.reload();
+      return;
+    }
+    list.scrollTop = list.scrollHeight;
+    unread = false;
+    list.focus({ preventScroll: true });
+    show(latest, false);
+    show(historyActions, !older.hidden);
+  } } }, 'Jump to latest');
+  const historyActions = h('div', { class: 'insp-actions insp-history-actions' }, older, latest);
+  const pairHeading = h('h3', { class: 'insp-pair-title' });
+  const pairError = h('p', { class: 'insp-note insp-warn', role: 'status', hidden: true });
+  const pairInput = h('input', { class: 'insp-input insp-pair-code', id: `insp-code-${uid()}`, type: 'password', required: true,
+    autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: 128 });
+  const pairButton = h('button', { class: 'insp-btn insp-pair-submit', type: 'submit' }, 'Pair browser');
+  const port = doc.location?.port;
+  const pairCommand = `node hud.mjs operator pair${/^\d+$/.test(port) && port !== '7777' ? ` --port=${port}` : ''}`;
+  const pairForm = h('form', { class: 'insp-pair', autocomplete: 'off', hidden: true, on: { submit: event => {
+    event.preventDefault();
+    const code = pairInput.value.trim();
+    if (!code || controller.pairing?.pending) return;
+    pairInput.value = '';
+    controller.pair(code);
+  } } }, pairHeading, h('p', { class: 'insp-note', text: 'Run this command in a terminal on this PC and paste the one-time code below.' }),
+  h('code', { class: 'insp-pair-command mono', text: pairCommand }),
+  h('label', { for: pairInput.id, text: 'Pairing code' }), pairInput, pairError, pairButton);
   const interaction = h('div', { class: 'insp-interaction' });
-  const conversation = h('section', { class: 'insp-conv', 'aria-label': 'Conversation', hidden: true }, state, older, list);
-  const root = h('section', { class: 'insp', 'aria-labelledby': 'insp-h-' + uid(), 'data-mode': 'side' },
-    h('div', { class: 'insp-bar' }, backButton, h('span', { class: 'insp-spacer' }), closeButton),
-    card.el, connection, gate, conversation, interaction);
-  root.setAttribute('aria-labelledby', (card.title.id = root.getAttribute('aria-labelledby')));
+  const footerAlert = h('p', { class: 'insp-footer-alert', 'data-part': 'footer-alert', hidden: true }, icon('alert'), h('span'));
+  const footer = h('div', { class: 'insp-footer', 'data-part': 'footer', hidden: true }, footerAlert, interaction);
+  const convHead = h('div', { class: 'insp-conv-head', 'data-part': 'conv-head' }, h('span', { class: 'insp-spacer' }), hideButton);
+  const conversation = h('section', { class: 'insp-conv', 'aria-label': 'Conversation', hidden: true }, convHead, state, historyActions, logHead, list);
+  const overview = h('div', { class: 'insp-overview', 'data-part': 'overview', 'data-folded': 'false', 'data-more': 'true' }, summary.el, foldButton, connection);
+  const root = h('section', { class: 'insp', 'aria-labelledby': 'insp-h-' + uid(), 'data-mode': 'side', 'data-width': 'normal',
+    'data-opened-by': options.openedBy === 'keyboard' ? 'keyboard' : 'pointer' },
+    h('div', { class: 'insp-bar', 'data-part': 'bar' }, backButton, h('span', { class: 'insp-spacer' }), wideButton, closeButton),
+    overview, gate, pairForm, conversation, footer);
+  root.setAttribute('aria-labelledby', (summary.title.id = root.getAttribute('aria-labelledby')));
   host.replaceChildren(root);
+
+  // Wide toggle: 400 <-> 640 px, remembered. The host sets the width; the panel only reports the choice.
+  let width = prefs.get('inspWidth', 'normal') === 'wide' ? 'wide' : 'normal';
+  function setWidth(next, { save = true } = {}) {
+    width = next === 'wide' ? 'wide' : 'normal';
+    root.dataset.width = width;
+    setAttr(wideButton, 'aria-pressed', String(width === 'wide'));
+    if (save) prefs.set('inspWidth', width);
+    try { onWidth?.(width); } catch { /* a host callback must not break the panel */ }
+    root.dispatchEvent(new CustomEvent('inspwidth', { bubbles: true, detail: { width } }));
+  }
+  setWidth(width, { save: false });
+  // Tab inside the panel is a keyboard user: show the focus ring on the title too.
+  lifetime.listen(root, 'keydown', event => { if (event.key === 'Tab' && root.dataset.openedBy !== 'keyboard') root.dataset.openedBy = 'keyboard'; });
 
   const sheet = globalThis.matchMedia?.(SHEET_QUERY);
   const applyMode = () => { root.dataset.mode = sheet?.matches ? 'sheet' : 'side'; };
@@ -115,6 +152,9 @@ export function mountInspector(host, options) {
 
   const rowEls = new Map();
   let renderedKey = null;
+  let renderedRows = null;
+  let unread = false;
+  let focusConversation = false;
   function rowEl(row) {
     const el = h('li', { class: 'insp-row', 'data-kind': row.kind, 'data-id': row.id },
       h('span', { class: 'insp-who label', text: WHO[row.kind] || 'Message' }),
@@ -123,9 +163,27 @@ export function mountInspector(host, options) {
     return el;
   }
   const atBottom = () => list.scrollHeight - list.scrollTop - list.clientHeight <= 4;
+  // The footer (an interaction card) can appear or grow and shrink the log from below: a reader at the bottom stays at the
+  // bottom; a reader higher up keeps their scrollTop.
+  let pinned = true, lastClient = 0;
+  if (typeof ResizeObserver === 'function') {
+    lifetime.observeResize(list, () => {
+      if (pinned && list.clientHeight !== lastClient) list.scrollTop = list.scrollHeight;
+      lastClient = list.clientHeight;
+    });
+  }
+  lifetime.listen(list, 'scroll', () => {
+    pinned = atBottom();
+    if (unread && atBottom()) {
+      unread = false;
+      show(latest, controller.history().detached); show(historyActions, !older.hidden || !latest.hidden);
+    }
+  }, { passive: true });
   function renderLog(rows) {
     const reset = renderedKey !== controller.key;
-    if (reset) { rowEls.clear(); list.replaceChildren(); renderedKey = controller.key; }
+    if (reset) { rowEls.clear(); list.replaceChildren(); renderedKey = controller.key; unread = false; pinned = true; }
+    if (!reset && renderedRows === rows) return;
+    renderedRows = rows;
     const first = !list.firstChild;
     const bottom = first || atBottom();
     let anchor = null;
@@ -141,35 +199,74 @@ export function mountInspector(host, options) {
       if (!el) { el = rowEl(row); rowEls.set(row.id, el); }
       if (el === cursor) cursor = cursor.nextSibling; else list.insertBefore(el, cursor);
     }
-    const appended = list.lastElementChild?.dataset.id !== lastBefore;
+    const appended = !controller.history().detached && !!lastBefore && !!list.lastElementChild && list.lastElementChild.dataset.id !== lastBefore;
     if (bottom && (first || appended)) list.scrollTop = list.scrollHeight;
     else if (anchor && anchor.el.isConnected) list.scrollTop = anchor.el.offsetTop - anchor.offset;
+    else if (anchor && controller.history().detached) list.scrollTop = list.scrollHeight;
+    if (!rows.length || bottom) unread = false;
+    else if (appended) unread = true;
   }
 
   function renderConversation() {
     const opened = controller.opened;
-    show(gate, !opened); show(conversation, opened);
-    if (!opened) { if (rowEls.size) { rowEls.clear(); list.replaceChildren(); renderedKey = null; } return; }
+    const needsPair = controller.pairing;
+    const pairingWasOpen = !pairForm.hidden;
+    show(gate, !opened); show(conversation, opened && !needsPair); show(pairForm, !!needsPair);
+    if (needsPair) {
+      txt(pairHeading, needsPair.expired ? 'Pairing expired' : 'Pair this browser');
+      txt(pairError, needsPair.error?.message ?? '');
+      show(pairError, !!needsPair.error);
+      pairInput.readOnly = needsPair.pending;
+      setAttr(pairButton, 'aria-disabled', needsPair.pending ? 'true' : null);
+      txt(pairButton, needsPair.pending ? 'Pairing…' : 'Pair browser');
+      if (!pairingWasOpen) {
+        focusConversation = false;
+        renderLog([]);
+        if (!doc.hidden && innerFocus()) pairInput.focus({ preventScroll: true });
+      } else if (needsPair.error && doc.activeElement === pairButton) pairInput.focus({ preventScroll: true });
+      return;
+    }
+    if (pairingWasOpen) { pairInput.value = ''; if (innerFocus()) focusConversation = true; }
+    if (!opened) {
+      // Hide conversation (or never opened): no private row may stay in the DOM.
+      if (renderedKey !== null || rowEls.size || list.firstChild) {
+        rowEls.clear(); list.replaceChildren(); renderedKey = null; renderedRows = null; unread = false;
+        show(latest, false); show(older, false); show(historyActions, false); show(list, false); show(state, false);
+        txt(stateMessage, ''); txt(reload, '');
+      }
+      return;
+    }
     const hs = controller.history();
-    let message = '', busy = false;
+    let message = '', busy = false, retry = '';
     if (hs.status === 'loading' || hs.status === 'idle') { message = 'Loading conversation…'; busy = true; }
     else if (hs.status === 'empty') message = 'No messages yet. This conversation is empty.';
-    else if (hs.status === 'error') message = hs.error?.message || 'This conversation is unavailable.';
+    else if (hs.status === 'error') { message = hs.error?.message || 'This conversation is unavailable.'; retry = 'Retry'; }
     else if (hs.status === 'partial') {
       const n = hs.gap?.records;
       message = hs.gap?.stale ? 'The conversation moved on while you were reading.'
         : `${n ? plural(n, 'record', 'records') : 'Some records'} could not be shown.`;
+      retry = 'Load a fresh page';
     }
+    if (!message && hs.earlierEvicted) { message = 'Older loaded messages left this view.'; retry = 'Load a fresh page'; }
+    if (!message && hs.olderError) message = 'Could not load earlier messages. Try again.';
+    if (!message && hs.newerError) message = 'Live updates paused. The HUD will retry shortly.';
     state.dataset.state = hs.status;
-    state.replaceChildren(...(message ? [h('span', { text: message })] : []));
-    if (hs.status === 'error') state.append(' ', h('button', { class: 'insp-btn', type: 'button', on: { click: () => { controller.history().status = 'idle'; controller.open(); } } }, 'Retry'));
-    if (hs.status === 'partial' && hs.gap?.stale) state.append(' ', h('button', { class: 'insp-btn', type: 'button', on: { click: () => controller.reload() } }, 'Load a fresh page'));
+    txt(stateMessage, message); txt(reload, retry); show(reload, !!retry);
     setAttr(state, 'aria-busy', busy ? 'true' : null);
     show(state, !!message);
+    if (!hs.before && doc.activeElement === older) focusConversation = true;
     show(older, !!hs.before);
-    older.disabled = hs.older === 'loading';
+    setAttr(older, 'aria-disabled', hs.older === 'loading' ? 'true' : null);
     txt(older, hs.older === 'loading' ? 'Loading…' : 'Load earlier messages');
+    show(historyActions, !older.hidden || !latest.hidden || hs.detached);
+    show(list, hs.rows.length > 0);
     renderLog(hs.rows);
+    show(latest, (unread || hs.detached) && !hs.gap?.stale);
+    show(historyActions, !older.hidden || !latest.hidden);
+    if (focusConversation && !busy && !doc.hidden) {
+      focusConversation = false;
+      if (innerFocus()) (hs.rows.length ? list : retry ? reload : summary.title).focus({ preventScroll: true });
+    }
   }
 
   // Interaction cards, keyed by turn + request + kind so a form survives re-renders and a closed request goes away.
@@ -290,15 +387,15 @@ export function mountInspector(host, options) {
 
   function renderInteraction() {
     const opened = controller.opened;
-    show(interaction, opened);
-    if (!opened) { clearCards(); return; }
+    show(interaction, opened && !controller.pairing); show(footer, opened && !controller.pairing);
+    if (!opened || controller.pairing) { clearCards(); noticesEl.replaceChildren(); deliveriesEl.replaceChildren(); setFooterAlert(null); return; }
     const cs = controller.caps();
     const caps = cs.status === 'ready' ? cs.data : null;
     // Notices (closed request, discarded draft).
     if (noticeKey !== controller.key) { noticesEl.replaceChildren(); noticeKey = controller.key; }
     for (const n of controller.takeNotices()) noticesEl.append(h('p', { class: 'insp-note insp-warn', text: n.text }));
     const want = new Map();
-    if (caps) {
+    if (caps && !client.readOnly) {
       for (const request of caps.pending || []) {
         const k = JSON.stringify([request.turnId ?? null, request.id, request.kind, request]);
         want.set(k, () => request.kind === 'permission' ? permissionCard(caps, request) : questionCard(caps, request));
@@ -316,7 +413,7 @@ export function mountInspector(host, options) {
       if (!created && c.focusFirst && !k.startsWith('composer:')) created = c;
       interaction.insertBefore(c.el, reasonEl);
     }
-    const writable = !!caps && ((caps.available || []).some(a => a !== 'history') || (caps.pending || []).length);
+    const writable = !!caps && !client.readOnly && ((caps.available || []).some(a => a !== 'history') || (caps.pending || []).length);
     const reason = cs.status === 'loading' || cs.status === 'idle' ? 'Checking what this session accepts…'
       : cs.status === 'error' ? (cs.error?.message || 'Follow-up unavailable')
       : !writable ? reasonText(caps?.reason) : !live() ? REASONS_PAUSED : '';
@@ -326,20 +423,55 @@ export function mountInspector(host, options) {
       h('span', { class: 'label', text: d.label }), h('span', { text: d.message }),
       d.status === 'delivery-unknown' ? h('button', { class: 'insp-btn', type: 'button', on: { click: () => controller.check(d.actionId) } }, 'Check status') : null)));
     if (created && innerFocus()) created.focusFirst();
+    const kinds = [...cards.values()].map(c => c.el.dataset.kind);
+    setFooterAlert(kinds.includes('question') ? 'question' : kinds.includes('permission') ? 'permission' : null);
+  }
+  /** A question or permission card puts the alert frame and a word on the footer (status is never colour alone). */
+  function setFooterAlert(kind) {
+    setAttr(footer, 'data-alert', kind ? 'true' : null);
+    show(footerAlert, !!kind);
+    summary.setCanAnswer(!!kind);
+    if (kind) txt(footerAlert.lastElementChild, kind === 'question' ? 'Needs your answer' : 'Needs your decision');
   }
   function clearCards() { for (const c of cards.values()) c.el.remove(); cards.clear(); composer = null; }
   const REASONS_PAUSED = 'Live actions paused while reconnecting';
 
+  // Overview fold: with the conversation open the overview shrinks to status + title and the now line.
+  // Three steps: folded (status, title, now line); unfolded by a needs-you alone (data-more=false: status, title and the attention
+  // strip); Details (everything). Without the conversation open the overview is always whole.
+  let detailsOpen = false, attentionOpen = false, wasNeeding = false;
+  function renderFold() {
+    const conversationOpen = controller.opened && !controller.pairing;
+    const folded = conversationOpen && !detailsOpen && !attentionOpen;
+    const more = !conversationOpen || detailsOpen;
+    overview.dataset.folded = String(folded);
+    overview.dataset.more = String(more);
+    show(foldButton, conversationOpen);
+    setAttr(foldButton, 'aria-expanded', String(more));
+  }
   function renderHeader() {
     const snapshot = store.getSnapshot();
     const sel = controller.selection;
-    card.set(sel ? findEntity(snapshot, sel) : null, store.getServerTime?.() ?? snapshot?.now ?? 0);
+    const entity = sel ? findEntity(snapshot, sel) : null;
+    summary.set(entity, store.getServerTime?.() ?? snapshot?.now ?? 0, snapshot);
+    const needs = entity?.kind === 'session' && entity.item.status === 'needs-you';
+    if (needs && !wasNeeding) attentionOpen = true;   // unfold the attention strip when it starts needing you
+    if (!needs) attentionOpen = false;
+    wasNeeding = needs;
+    renderFold();
     const down = !live();
     show(connection, down);
     if (down) txt(connection, 'Reconnecting · showing last known state · live actions paused');
     root.dataset.entityKey = controller.key || '';
   }
-  function render() { renderHeader(); renderConversation(); renderInteraction(); }
+  function render() {
+    renderHeader(); renderConversation();
+    // The footer can appear or grow and shrink the log from below: a reader at the bottom stays at the bottom.
+    const stick = atBottom();
+    renderInteraction();
+    if (stick && controller.opened && list.scrollHeight > list.clientHeight) list.scrollTop = list.scrollHeight;
+    renderFold();
+  }
 
   // ---- public signals ---------------------------------------------------------------------------------------------
   // Refresh private state only when something that changes the capability revision moved, never on a clock tick.
@@ -347,7 +479,8 @@ export function mountInspector(host, options) {
     const entity = controller.selection && findEntity(store.getSnapshot(), controller.selection);
     if (!entity) return 'gone';
     const i = entity.item;
-    return [entity.kind, i.status ?? i.state, i.needsYou?.since ?? '', i.currentTool?.name ?? '', i.agentsRunning ?? '', i.endedAt ?? ''].join('|');
+    return JSON.stringify([live(), entity.kind, i.status ?? i.state, i.needsYou?.since, i.currentTool?.name,
+      i.currentTool?.since, i.agentsRunning, i.endedAt]);
   }
   const unsubscribeStore = store.subscribe?.(() => {
     if (closed) return;
@@ -356,6 +489,12 @@ export function mountInspector(host, options) {
     schedule();
   });
   lifetime.onClose(() => unsubscribeStore?.());
+  const syncVisibility = () => controller.setVisible(!doc.hidden);
+  lifetime.listen(doc, 'visibilitychange', syncVisibility);
+  if (doc.defaultView) {
+    lifetime.listen(doc.defaultView, 'pagehide', () => controller.setVisible(false));
+    lifetime.listen(doc.defaultView, 'pageshow', syncVisibility);
+  }
 
   // ---- keyboard: Escape closes the innermost panel and nothing else ----------------------------------------------
   function onKey(event) {
@@ -395,27 +534,42 @@ export function mountInspector(host, options) {
     opener = null;
   }
 
+  // A click on a subagent row or a breadcrumb link inside the overview. The panel selects it here; the host is told through
+  // the optional `onSelect` and a bubbling `inspselect` event (the Cockpit does not forward unknown options yet).
+  function selectFromOverview(next) {
+    if (closed || !next) return;
+    api.select(next);
+    try { onSelect?.(next); } catch { /* a host callback must not break the panel */ }
+    root.dispatchEvent(new CustomEvent('inspselect', { bubbles: true, detail: { selection: next } }));
+  }
+
   // ---- go ---------------------------------------------------------------------------------------------------------
   if (getDiscreet?.()) { queueMicrotask(() => close('discreet')); }
+  syncVisibility();
   controller.select(selection);
   lastSignature = signature();
   render();
-  card.title.focus({ preventScroll: true });
+  summary.title.focus({ preventScroll: true });
+  lifetime.repeat(() => summary.tick(), 1000);
+  lifetime.onClose(() => summary.destroy());
 
-  return {
-    select(next) {
+  const api = {
+    select(next, { openedBy } = {}) {
       if (closed || !next) return;
       const changedEntity = keyOf(next) !== controller.key;
+      if (changedEntity) { pairInput.value = ''; detailsOpen = false; attentionOpen = false; wasNeeding = false; }
+      if (openedBy) root.dataset.openedBy = openedBy === 'keyboard' ? 'keyboard' : 'pointer';
       controller.select(next);
       lastSignature = signature();
       render();
-      if (changedEntity && innerFocus()) card.title.focus({ preventScroll: true });
+      if (changedEntity && innerFocus()) summary.title.focus({ preventScroll: true });
     },
     close: () => close('close'),
     root,
     /** Read-only facts for tests and the host. */
     inspect: () => ({ key: controller.key, generation: controller.generation, opened: controller.opened, closed, drafts: controller.drafts.size }),
   };
+  return api;
 }
 
 let counter = 0;

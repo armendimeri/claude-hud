@@ -214,7 +214,7 @@ uses the working folder's `vscode://file/` URL with individually encoded path se
   - Subagents: running · finished. Finished counts the sessions the network draws (open ones, plus ended ones for
     15 minutes).
   - Plans: in progress, of the total.
-  - Tokens today: in · out · write, and cache read counted apart.
+  - Tokens today: in · out · write, and cache read counted apart. The label links to the Usage page (not in kiosk).
   - Account limits: the 5-hour and weekly bars with their percent and reset time, hidden when Claude Code has cached
     none.
 - **Odometers:** the digits roll (300 ms, at most every 1.5 s) in fixed-width slots, so numbers never jump.
@@ -223,6 +223,60 @@ uses the working folder's `vscode://file/` URL with individually encoded path se
 
 Shown only when there are rows. Each row: the provider badge, the app or model, the tokens, the time window ("INGEST
 … to 23:25"), and a DELAYED tag on CloudWatch rows. A failing source shows one error line.
+
+### Usage (token history)
+
+Motion: only the 300 ms refresh dim (layer 2), off with reduced motion; no ambient layer. A full page at `/?view=usage` ([usage.mjs](../src/web/views/usage.mjs), [usage.css](../src/web/styles/usage.css)):
+the last 30 local days of tokens for Claude Code and Codex, read on demand from `GET /api/usage/history`.
+
+- **Entry and exit:** the *Tokens today* label on the vitals is a link (underlined in `--arc-35`, text `--ink-2`). Kiosk
+  shows the label without a link. The page's "← Dashboard" goes back the way the other page views do.
+- **Bar:** "← Dashboard", "Updated hh:mm:ss" (the server's `generatedAt`), and a 44 px Refresh button. The page fetches
+  when it mounts, on Refresh and every 5 minutes while it is open. A refresh keeps the page on screen at 60% opacity:
+  no skeleton, no jump.
+- **Heading:** "Token usage", the period ("1 Nov 2026 to 30 Nov 2026 · 30 local days · Claude Code and Codex"), and one
+  line per source the HUD could not read ("No data from Codex: …"). An unreadable source is a note, never an error.
+- **Headline = input + output + cache write**, as on the vital. Cache read is always shown apart and is not part of
+  any share.
+- **Summary tiles** (vitals type: a label, a 24 px mono number, an 11 px mono line): 30-day total (exact count and cache
+  read below), Today (in · out · write · cache read), Daily average (over all 30 days, with the number of days with
+  usage), Busiest day, Top model (provider and share below). Compact numbers (`fmtTok`) on the tiles; the exact count
+  sits on the line below or in the tables.
+- **Chart:** hand-written SVG, 30 columns oldest first, each stacked by model with the top 5 models of the 30 days
+  plus Other. Bars at most 24 px wide, a 2 px gap between stacked parts, a 4 px round on the top end only, square at
+  the baseline. Hairline grid in `--arc-15`, baseline `--arc-35`, ticks in 11 px mono `--ink-2` with clean compact
+  values ("10M"). Day labels walk back from Today at least 56 px apart. 260 px tall, 200 px under 560 px wide. A
+  legend above lists the series in stack order (bottom first).
+- **Series colours** (chart only; text stays in the inks). Slots go by 30-day rank, bottom of the stack first:
+
+  | Slot | Hex | From |
+  |---|---|---|
+  | 1 | `#0ea5c4` | `--arc`, stepped into the chart band |
+  | 2 | `#8f6cf0` | `--agent`, stepped |
+  | 3 | `#c88a3a` | bronze (no status uses it) |
+  | 4 | `#d455a0` | magenta |
+  | 5 | `#3f7bff` | blue |
+  | Other | `#6b7a86` | neutral grey |
+
+  Checked with the dataviz palette validator against `--deep`: lightness 0.48–0.70, chroma ≥ 0.10 (Other is grey on
+  purpose), adjacent pairs CVD ΔE ≥ 11.2, normal vision ΔE ≥ 18.8, contrast ≥ 3:1. Red, amber and green keep their
+  status jobs and are never a series. The HUD has one theme (dark), so there is no light set.
+- **Tooltip and keys:** the floating-layer look (`--deep` at 97%, cut corners). Hover or focus a column: the day, the
+  total (large) with its exact count, one row per model with a line key, value and share, then cache read apart. The
+  chart is one tab stop; ←/→ move between days, Home/End jump to the ends, Escape hides the tooltip. The focused
+  column shows a 2 px `--arc` ring; the hovered one lifts with an `--arc-06` wash. Each column's accessible name holds
+  the same text, and the tables hold every value, so nothing is behind a hover.
+- **Model table:** provider badge, model (short name, the full id under it in mono, the series key beside it), input,
+  output, cache write, cache read, headline and share (one decimal, "<0.1%" for tiny non-zero shares), and a total
+  row. Two rows with the same short name add the provider ("opus 5.5 · Bedrock").
+- **Per-day table:** newest first: day, headline, input, output, cache write, cache read and the day's top model. Days
+  without usage are dimmed to `--ink-3`.
+- **Tables** use exact integers in tabular mono, right-aligned. Under about 1000 px they scroll sideways inside their
+  panel, with a shade at the edge that has more columns. The page itself never scrolls sideways.
+- **States:** loading ("Loading the last 30 days…"), empty ("No token usage in the last 30 days."), error (the
+  route's message and Try again; after a failed refresh the last numbers stay, with the time they are from).
+- **Discreet display:** the page shell shows its masked card instead of the page. If discreet turns on while the page
+  is open, the numbers and model names are hidden and no fetch runs.
 
 ### Session card (up to 8 open sessions)
 

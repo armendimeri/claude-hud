@@ -116,11 +116,32 @@ export function createOperatorService({
     if (before != null || after != null) return { entries: [], before: null, after: after != null ? tag : null, gap: null };
     const at = clock();
     const { title, tool } = record.synthetic;
-    const entries = [
-      { id: tag + ':1', at: at - 2000, kind: 'user', text: `Demo request: ${title}` },
-      ...(tool ? [{ id: tag + ':2', at: at - 1000, kind: 'tool', text: `${tool.name} · ${tool.summary}` }] : []),
-      { id: tag + ':3', at, kind: 'assistant', text: 'This is simulated demo history. Demo mode never reads a transcript.' },
+    const toolText = tool ? `${tool.name} · ${tool.summary}` : 'Read · notes.md';
+    const run = ['Read · src/app.mjs', 'Grep · TODO', 'Read · src/util.mjs', toolText];
+    const code = ['Here is a small sketch:', '', '```js', 'function total(items) {', '  return items.reduce((n, i) => n + i.cost, 0);', '}', '```',
+      '', 'Notes on it:', '', '- it assumes every item has a cost', '- an empty list gives 0', '- it does not round', '', 'Say if you want me to change any of that.'].join('\n');
+    const long = ['Here is the plan, step by step:', ...Array.from({ length: 13 }, (_, i) => `Step ${i + 1}: simulated detail for this step.`)].join('\n');
+    // [minutes before now, kind, text, truncated]. One 40-minute pause sits between minute 60 and minute 20.
+    const rows = [
+      [90, 'user', `Demo request: ${title}`], [89.5, 'tool', run[0]], [89.4, 'tool', run[1]], [89.3, 'tool', run[2]],
+      [88, 'assistant', 'I looked at the code. The change is small and stays in one place.'],
+      [85, 'user', 'Can you show a sketch of the helper?'], [84.5, 'assistant', code],
+      [80, 'user', '/review src'], [79.5, 'tool', run[0]], [79.4, 'tool', run[1]], [79.3, 'tool', 'Edit · src/app.mjs'],
+      [79.2, 'tool', 'Bash · node --test'], [79.1, 'tool', run[3]],
+      [77, 'assistant', long],
+      [72, 'user', 'Why is the output so big?'], [71, 'assistant', 'W'.repeat(1800) + ' … [truncated]', true],
+      [66, 'user', 'Please tidy it up.'], [65.5, 'tool', 'Edit · src/app.mjs'], [65.4, 'tool', 'Write · src/helper.mjs'],
+      [62, 'assistant', 'Tidied. The helper now lives in its own file.'],
+      [20, 'user', 'Back again. Did the tests still pass?'], [19.5, 'tool', 'Bash · node --test'],
+      [18, 'assistant', 'Yes, all of them pass.'],
+      [12, 'user', 'Show me the current step.'], [11.5, 'tool', toolText], [11, 'assistant', 'The session is working on the step shown above.'],
+      [6, 'user', 'Thanks. Anything else?'],
+      [5, 'assistant', 'Nothing else for now.'],
+      [0, 'assistant', 'This is simulated demo history. Demo mode never reads a transcript.'],
     ];
+    const entries = rows.map(([m, kind, text, truncated], i) => ({
+      id: tag + ':' + (i + 1), at: at - Math.round(m * 60000), kind, text, ...(truncated && { truncated: true }),
+    }));
     return { entries, before: null, after: tag, gap: null };
   }
 

@@ -13,12 +13,53 @@ const page = (text, source) => ({
   ],
   before: null, after: 'fixture-after-' + source, gap: null,
 });
-export const histories = freeze({
+// inspector-ux P1 (D12): a ~30-entry synthetic conversation for design stills. Not enumerable, so tests that walk
+// Object.values(histories) keep seeing only the three session pages.
+const SHOW = 'showcase', MIN = 60000;
+const showAt = minute => times[0] + (minute - 90) * MIN;   // minutes from 90 before the anchor to the anchor
+const longReply = ['Here is how the export is put together:', ...Array.from({ length: 14 }, (_, i) =>
+  `Step ${i + 1}: ${['read the rows', 'group them by day', 'sort the groups', 'format the dates', 'write the header', 'write the rows',
+    'close the file', 'verify the byte count', 'report the path', 'clean the temp folder', 'log the timing', 'update the index',
+    'notify the caller', 'release the lock'][i]}.`)].join('\n');
+const fenced = ['The simplest form is a small function:', '', '```js', 'export function toCsv(rows) {',
+  "  return rows.map(r => r.join(',')).join('\\n');", '}', '```', '', 'It has three limits:', '',
+  '- no quoting of commas', '- no header row', '- one string held in memory', '', 'Say if you want me to fix them.'].join('\n');
+const showcaseRows = [
+  [0, 'user', 'Prepare a synthetic export of last month.'],
+  [0.5, 'tool', 'Read · export.mjs'], [0.6, 'tool', 'Grep · formatDate'], [0.7, 'tool', 'Read · dates.mjs'],
+  [1, 'assistant', 'I read the export code. The date format is fixed in one place, so the change is small.'],
+  [4, 'user', 'Show me how the CSV part would look.'],
+  [4.5, 'assistant', fenced],
+  [8, 'user', '/review src/export.mjs'],
+  [8.5, 'tool', 'Read · src/export.mjs'], [8.6, 'tool', 'Grep · TODO'], [8.7, 'tool', 'Edit · export.mjs'],
+  [8.8, 'tool', 'Bash · node --test'], [8.9, 'tool', 'Read · export.test.mjs'],
+  [10, 'assistant', longReply],
+  [12, 'user', 'Why is the file so large?'],
+  [12.5, 'assistant', 'W'.repeat(1800) + ' … [truncated]', true],
+  [15, 'user', 'Add a header row and quote commas.'],
+  [15.5, 'tool', 'Edit · export.mjs'], [15.6, 'tool', 'Write · header.mjs'],
+  [17, 'assistant', 'Done. The header row comes first and any cell with a comma is quoted.'],
+  // 40-minute pause, then the conversation resumes
+  [57, 'user', 'Back again. Can the export use today as the date?'],
+  [57.5, 'tool', 'Read · export.mjs'], [57.6, 'tool', 'Edit · export.mjs'],
+  [58, 'assistant', 'Yes. The export now uses today, and I kept the old format as an option.'],
+  [62, 'user', 'Run the tests once more.'],
+  [62.5, 'tool', 'Bash · node --test'],
+  [63, 'assistant', 'All 12 tests pass.'],
+  [66, 'user', 'Thanks. Anything left?'],
+  [67, 'assistant', 'Nothing left to do. This is a synthetic conversation for design stills.'],
+].map(([m, kind, text, truncated], i) => ({ id: SHOW + ':' + (i + 1), at: showAt(m + 20), kind, text, ...(truncated && { truncated: true }) }));
+const showcasePage = { entries: showcaseRows, before: 'fixture-before-showcase:1', after: 'fixture-after-showcase:' + showcaseRows.length,
+  gap: { records: 3, reasons: { compacted: 1, oversized: 2 } } };
+const sessionPages = {
   [selectionKey(parent)]: page(canaries.parent, 'parent'),
   [selectionKey(child)]: page(canaries.child, 'child'),
   [selectionKey(sibling)]: page(canaries.sibling, 'sibling'),
-});
+};
+Object.defineProperty(sessionPages, SHOW, { value: freeze(showcasePage), enumerable: false });
+export const histories = freeze(sessionPages);
 export const historyPages = freeze({
+  stale: { entries: [], before: null, after: 'fixture-after-stale', gap: { records: 0, reasons: {}, stale: true } },
   older: { entries: [{ id: 'parent:3', at: times[0] - 1000, kind: 'user', text: 'Prepare a synthetic export.' }],
     before: null, after: 'fixture-after-parent:3', gap: null },
   latest: { ...histories[selectionKey(parent)], before: 'fixture-before-parent:11' },
