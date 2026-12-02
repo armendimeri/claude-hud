@@ -224,6 +224,12 @@ uses the working folder's `vscode://file/` URL with individually encoded path se
 Shown only when there are rows. Each row: the provider badge, the app or model, the tokens, the time window ("INGEST
 … to 23:25"), and a DELAYED tag on CloudWatch rows. A failing source shows one error line.
 
+### Cockpit
+
+With Effects on, ambient motion targets 24 frames per second while the cockpit is visible.
+The opening and camera movement use the display's animation frames. Live changes can redraw
+immediately, and rendering pauses while the tab is hidden.
+
 ### Usage (token history)
 
 Motion: only the 300 ms refresh dim (layer 2), off with reduced motion; no ambient layer. A full page at `/?view=usage` ([usage.mjs](../src/web/views/usage.mjs), [usage.css](../src/web/styles/usage.css)):
@@ -484,6 +490,10 @@ Measured on the final P2 build (round 3) with Playwright driving headless Edge 1
   Rule since then: **no infinite animation on SVG internals**; continuous motion is an HTML element animating
   `transform` or `opacity` (flows are strips of dots that slide, the plan pulse is an overlay).
 - **Frames:** 119 fps, p99 8.5 ms, no long tasks, on the demo, the 24-session demo and the live page.
+- **Cockpit with Effects on:** on Iris Xe at 1440 × 900 and DPR 1, the quiet dense fixture went from 60.0 to
+  24.0 frames per second. Renderer main-thread time fell from 43.5% to 12.3% of one core over eight seconds.
+  This samples the browser's renderer task time and scene renders. Reproduce with
+  `node src/web/cockpit/harness/run-evidence.mjs --native --only=ambient`.
 - **Motion inventory:** no animation touches anything but `transform`, `opacity`, `stroke-dashoffset` and
-  `filter`. With reduced motion nothing runs an infinite animation. At rest nothing runs an animation-frame
-  callback; the "more below" bar repaints in one frame after a render, and only then.
+  `filter`. With reduced motion nothing runs an infinite animation. The 2D dashboard has no animation-frame
+  loop at rest. Its "more below" bar repaints in one frame after a render.

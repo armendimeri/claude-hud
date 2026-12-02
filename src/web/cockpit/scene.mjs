@@ -5,7 +5,7 @@
 //   the HTML list, selection and exit working (fallback mode with an explicit Retry).
 // - Labels, the list and the status banner are HTML text nodes. The canvas is aria-hidden; the list is the keyboard
 //   and screen reader path and calls the same selection callback as a pointer pick.
-// - Ambient motion runs only while visible. A still scene draws on demand.
+// - Ambient motion runs at a lower cadence while visible. Opening and camera motion use display frames.
 // - Every GPU resource and callback goes on a disposal stack, so closing (or losing the context, or a failed start)
 //   releases exactly what was created.
 import { h, setAttr, show, txt } from '../components/dom.mjs';
@@ -52,6 +52,9 @@ const LINK = {
 const DRAG_PX = 6, DRAG_TOUCH_PX = 10, HIT_RADIUS = 22;
 const MAX_LABELS = 80;
 const ORBIT_BUDGET_MS = 33;
+const AMBIENT_FRAME_MS = 1000 / 24;
+const AMBIENT_BUDGET_MS = 1000 / 16;
+const ORBIT_SETTLE_MS = 120;
 // The hub's instruments (P2-04, V8): two floor gauges and the satellites, all inside ORBIT.hubClear (5.2).
 const GAUGE = { five: { r: 2.85, w: 0.13 }, week: { r: 3.4, w: 0.09 } };
 const GAUGE_SEG = 120;
@@ -1384,10 +1387,17 @@ export function mountScene(host, options = {}) {
     }
 
     // ---- size --------------------------------------------------------------------------------------------------
+    let sizeDirty = true;
     function resize() {
-      const r = host.getBoundingClientRect();
-      const w = Math.round(r.width), h = Math.round(r.height);
       const want = Math.min(window.devicePixelRatio || 1, quality >= 2 ? 1 : MAX_DPR);
+      if (!sizeDirty && want === dpr) return false;
+      let w = W, h = H;
+      if (sizeDirty) {
+        const bounds = host.getBoundingClientRect();
+        w = Math.round(bounds.width);
+        h = Math.round(bounds.height);
+        sizeDirty = false;
+      }
       if (w === W && h === H && want === dpr) return false;
       sizeChanged ||= w !== W || h !== H;
       W = w; H = h; dpr = want;
@@ -1700,39 +1710,61 @@ export function mountScene(host, options = {}) {
       const delay = Math.min(p.order ?? 0, 5) * 0.09;
       return opening() ? ease(span(openingT, 0.55 + delay, 1.15 + delay)) : 1;
     };
-    let rafId = 0, lastFrame = 0, needSync = true, previousModel = null, vitalsDirty = true;
+    let rafId = 0, ambientTimer = 0, ambientDeadline = 0, lastFrame = 0, fastCadence = false, orbitUntil = 0;
+    let needSync = true, previousModel = null, vitalsDirty = true;
     const samples = { draw: [], interval: [] }, qualityChanges = [];
     let qualityStart = 0;
     function schedule() {
       if (rafId || closed || document.hidden) return;
+      if (ambientTimer) {
+        clearTimeout(ambientTimer);
+        ambientTimer = ambientDeadline = 0;
+      }
       pending = 1;
       rafId = requestAnimationFrame(time => {
         try { frame(time); }
         catch (error) { failGraphics('3D view unavailable · Showing the project list. Retry to draw it again.', error); }
       });
     }
-    function autoQuality(time) {
+    function scheduleAmbient(time) {
+      // Keep phase across refreshes so 24 fps can alternate two and three refreshes at 60 Hz.
+      const next = ambientDeadline + AMBIENT_FRAME_MS;
+      ambientDeadline = ambientDeadline && next > time ? next : time + AMBIENT_FRAME_MS;
+      ambientTimer = setTimeout(() => {
+        ambientTimer = 0;
+        schedule();
+      }, Math.max(0, ambientDeadline - performance.now() - 4));
+    }
+    function stopFrames() {
+      clearTimeout(ambientTimer);
+      if (rafId) cancelAnimationFrame(rafId);
+      ambientTimer = ambientDeadline = rafId = pending = lastFrame = orbitUntil = 0;
+    }
+    function autoQuality(time, fast) {
       if (opening() || quality >= 3) return;
-      if (!qualityStart) { qualityStart = time; samples.interval.length = 0; }
+      if (!qualityStart) qualityStart = time;
       if (time - qualityStart < 1500 || samples.interval.length < 35) return;
-      const p95 = summarize(samples.interval.slice(-60)).p95;
-      if (p95 <= ORBIT_BUDGET_MS) return;
+      qualityStart = time;
+      const recent = samples.interval.slice(-60);
+      // Ambient frames can span different numbers of refreshes. Judge their sustained throughput.
+      if (!fast && recent.reduce((sum, interval) => sum + interval, 0) <= AMBIENT_BUDGET_MS * recent.length) return;
+      const { p95 } = summarize(recent);
+      if (fast && p95 <= ORBIT_BUDGET_MS) return;
       qualityChanges.push({ from: quality, to: ++quality, p95 });
       post.setQuality(Math.min(2, quality));
       samples.interval.length = 0;
-      qualityStart = time;
     }
     function labelTime(e) {
       if (!e) return '';
       const recentFinish = (e.state === 'done' || e.state === 'sub-done') && e.endedAt && serverNow() - e.endedAt < 900_000;
       return e.state === 'needs-you' || recentFinish ? timerOf(e) : '';
     }
-    const observer = new ResizeObserver(() => invalidate());
-    observer.observe(host);
+    const observer = new ResizeObserver(() => { sizeDirty = true; invalidate(); });
+    observer.observe(host, { box: 'border-box' });
     disposer.add(() => observer.disconnect());
+    listen(window, 'resize', () => invalidate());
     disposer.add(() => {
-      if (rafId) cancelAnimationFrame(rafId);
-      pending = 0;
+      stopFrames();
       for (const rec of nodes.values()) dropNode(rec);
       for (const rec of platforms.values()) dropPlatform(rec);
       for (const fx of effects) fx.mat.dispose();
@@ -1750,6 +1782,12 @@ export function mountScene(host, options = {}) {
       if (closed || document.hidden || mine !== generation) return;
       const started = performance.now();
       const ambient = ambientOn();
+      const fast = ambient && Boolean(opening() || tween || time < orbitUntil);
+      if (fast !== fastCadence) {
+        fastCadence = fast;
+        ambientDeadline = lastFrame = qualityStart = 0;
+        samples.interval.length = 0;
+      }
       if (lastFrame && (ambient || time - lastFrame < 250)) samples.interval.push(time - lastFrame);
       lastFrame = time;
       const prevNow = now;
@@ -1937,8 +1975,9 @@ export function mountScene(host, options = {}) {
       if (!bootBanner.hidden) txt(bootBanner, 'COCKPIT ONLINE'.slice(0, Math.ceil(14 * bannerProgress)));
       samples.draw.push(performance.now() - started);
       for (const times of Object.values(samples)) if (times.length > 240) times.shift();
-      if (ambient) autoQuality(time);
-      if (ambient || tween) schedule();
+      if (ambient) autoQuality(time, fast);
+      if (fast || tween) schedule();
+      else if (ambient) scheduleAmbient(time);
     }
     function updateEffects() {
       for (let i = effects.length - 1; i >= 0; i--) {
@@ -2007,7 +2046,7 @@ export function mountScene(host, options = {}) {
           tween = null; userMoved = true;
           view.az = clamp(view.az - dx * 0.35, -AZ_LIMIT, AZ_LIMIT);
           view.elev = clamp(view.elev + dy * 0.3, ELEV.min, ELEV.max);
-          invalidate();
+          invalidateOrbit();
         }
         drag.lx = event.clientX; drag.ly = event.clientY;
       } else if (event.pointerType === 'mouse' && !event.buttons) {
@@ -2038,12 +2077,17 @@ export function mountScene(host, options = {}) {
       event.preventDefault();
       setZoom(view.zoom * Math.exp(-event.deltaY * 0.0015));
     }, { passive: false });
-    function setZoom(zoom) { const next = clamp(zoom, ZOOM.min, ZOOM.max); if (next === view.zoom) return; tween = null; userMoved = true; view.zoom = next; invalidate(); }
+    function invalidateOrbit() {
+      orbitUntil = performance.now() + ORBIT_SETTLE_MS;
+      invalidate();
+    }
+    function setZoom(zoom) { const next = clamp(zoom, ZOOM.min, ZOOM.max); if (next === view.zoom) return; tween = null; userMoved = true; view.zoom = next; invalidateOrbit(); }
 
     listen(root, 'pointerleave', () => { hoverKey = null; delete root.dataset.hover; parallax.tx = parallax.ty = 0; invalidate(); });
     // ---- visibility: nothing is drawn while hidden, one frame on return ----
     listen(document, 'visibilitychange', () => {
-      if (document.hidden) { if (rafId) cancelAnimationFrame(rafId); rafId = 0; pending = 0; lastFrame = 0; return; }
+      if (document.hidden) { stopFrames(); return; }
+      sizeDirty = true;
       localAtSnapshot = Date.now();
       refresh(true);
       needSync = true;
@@ -2098,9 +2142,9 @@ export function mountScene(host, options = {}) {
       motionChanged() {
         replayButton.hidden = !ambientOn();
         if (!ambientOn()) {
+          stopFrames();
           skipOpening();
           qualityStart = 0;
-          lastFrame = 0;
           if (tween) Object.assign(view, tween.to);
           tween = null;
           for (const fx of effects) { scene.remove(fx.obj); fx.mat.dispose(); }

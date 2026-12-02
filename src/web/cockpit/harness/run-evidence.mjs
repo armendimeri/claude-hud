@@ -439,7 +439,8 @@ const scenarios = {
     const probe = await ev(() => window.harness.probe());
     check('every WebGL context created was released (context lost) after 15 mount/close cycles', probe.contexts === probe.lost && probe.contexts >= 15, probe);
     check('no canvas, scene root, label or listener is left in the page', probe.canvases === 0 && cycles.every(c => c.done.sceneNodes === 0 && c.done.labels === 0 && Object.values(c.done.listeners).every(n => n === 0)), cycles[cycles.length - 1].done);
-    check('every animation frame the scenes requested has fired or was never left pending after close', probe.raf.requested === probe.raf.fired, probe.raf);
+    check('every requested animation frame either fired or was cancelled on close',
+      probe.raf.pending === 0 && probe.raf.requested === probe.raf.fired + probe.raf.cancelled, probe.raf);
     check('renderer.info.memory returns to zero geometries, textures and programs once owned resources are disposed', records.every(r => r.afterResources && r.afterResources.geometries === 0 && r.afterResources.textures === 0 && r.afterResources.programs === 0), records);
     check('the context is lost after the renderer is disposed', records.every(r => r.afterRenderer?.contextLost === true), records.map(r => r.afterRenderer));
     check('disposal raised no error', records.every(r => r.errors === 0));
@@ -762,6 +763,83 @@ const scenarios = {
     const fallback = await ev(() => ({ focused: window.harness.handle.focusHub(true), shown: window.harness.handle.vitals().shown }));
     check('in fallback mode the readout is hidden and focusHub refuses', fallback.focused === false && fallback.shown === false, fallback);
     await ev(() => window.harness.close());
+  },
+
+  async ambient() {
+    evidence.ambient = {};
+    const interval = 8000;
+    for (const name of ['sparse', 'dense']) {
+      await open(1440, 900);
+      await ev(name => {
+        window.harness.useSnapshot(window.harness.fixtures.snapshots[name]);
+        window.harness.setEffects(true);
+      }, name);
+      if (!(await mountAndWait())) throw new Error('ambient scene did not render');
+      if (!(await waitFor(() => !window.harness.handle.stats().gfx.opening, 5000))) throw new Error('opening did not settle');
+      await pause(500);
+      await call('Performance.enable');
+      const sample = async () => {
+        const { metrics } = await call('Performance.getMetrics');
+        const values = Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
+        const { gfx, raf, point } = await ev(() => {
+          const { handle, store } = window.harness;
+          const { id } = store.getSnapshot().sessions[0];
+          return { gfx: handle.stats().gfx, raf: window.harness.probe().raf, point: handle.screenOf(handle.keyOf(id, null)) };
+        });
+        return { frames: gfx.frames, passes: gfx.rendererFrames, raf: raf.requested, quality: gfx.quality, qualityChanges: gfx.qualityChanges,
+          renderer: gfx.glRenderer, point,
+          seconds: values.Timestamp, tasks: values.TaskDuration };
+      };
+      const start = await sample();
+      await pause(interval);
+      const end = await sample();
+      const seconds = end.seconds - start.seconds;
+      const frames = end.frames - start.frames;
+      const fps = frames / seconds;
+      const mainThreadPercent = (end.tasks - start.tasks) / seconds * 100;
+      evidence.renderer ??= end.renderer;
+      const result = evidence.ambient[name] = { seconds, frames, fps, raf: end.raf - start.raf,
+        renderPasses: end.passes - start.passes, mainThreadPercent, quality: end.quality, qualityChanges: end.qualityChanges };
+      check(`${name} visible ambient animation stays near 24 fps without display-rate frame requests`,
+        fps >= (native ? 22 : 14) && fps <= 26 && result.raf <= frames + 2, result);
+      check(`${name} ambient camera motion continues at full visual quality`,
+        !!start.point && !!end.point && Math.hypot(end.point.x - start.point.x, end.point.y - start.point.y) > 1
+        && end.quality === start.quality && end.quality === 0, result);
+      await call('Performance.disable');
+      if (name !== 'dense') { await ev(() => window.harness.close()); continue; }
+
+      const liveUpdate = await ev(() => new Promise(resolve => {
+        const h = window.harness, snapshot = h.store.getSnapshot();
+        const [first, ...rest] = snapshot.sessions;
+        const before = h.handle.stats();
+        h.set({ ...snapshot, sessions: [
+          { ...first, status: first.status === 'idle' ? 'busy' : 'idle', needsYou: null }, ...rest,
+        ] });
+        requestAnimationFrame(() => {
+          const after = h.handle.stats();
+          resolve(after.frames > before.frames && after.dataEvents > before.dataEvents);
+        });
+      }));
+      check('a live change skips the ambient wait and draws on the next display frame', liveUpdate);
+
+      await ev(() => {
+        window.__hide = true;
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hide });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      const hidden = await stats();
+      const requests = await ev(() => window.harness.probe().raf.requested);
+      await pause(350);
+      check('hiding an animated scene cancels its pending ambient work',
+        (await stats()).frames === hidden.frames && await ev(() => window.harness.probe().raf.requested) === requests);
+      await ev(() => { window.__hide = false; document.dispatchEvent(new Event('visibilitychange')); });
+      check('showing the tab resumes Effects', await waitFor(frames => window.harness.handle.stats().frames >= frames + 3, 1000, hidden.frames));
+      await ev(() => window.harness.close());
+      const afterClose = await ev(() => window.harness.probe().raf.requested);
+      await pause(200);
+      check('closing an animated scene cancels its pending ambient work',
+        await ev(() => window.harness.probe().raf.requested) === afterClose);
+    }
   },
 
   async sustained() {

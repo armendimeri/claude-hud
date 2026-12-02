@@ -27,10 +27,23 @@
       if (ctx && /webgl/.test(type) && !contexts.some(c => c.gl === ctx)) contexts.push({ gl: ctx, type, canvas: this, at: performance.now() });
       return ctx;
     };
-    const raf = { requested: 0, fired: 0, cancelled: 0 };
+    const pendingFrames = new Set();
+    const raf = { requested: 0, fired: 0, cancelled: 0, get pending() { return pendingFrames.size; } };
     const request = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
-    window.requestAnimationFrame = fn => { raf.requested++; return request(t => { raf.fired++; fn(t); }); };
-    window.cancelAnimationFrame = id => { raf.cancelled++; cancel(id); };
+    window.requestAnimationFrame = fn => {
+      const id = request(t => {
+        pendingFrames.delete(id);
+        raf.fired++;
+        fn(t);
+      });
+      pendingFrames.add(id);
+      raf.requested++;
+      return id;
+    };
+    window.cancelAnimationFrame = id => {
+      if (pendingFrames.delete(id)) raf.cancelled++;
+      cancel(id);
+    };
     window.__probe = { contexts, raf };
   })();
 </script>
