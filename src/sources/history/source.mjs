@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { HistoryError } from './errors.mjs';
+import { opencodeDatabase } from './opencode.mjs';
 
 // Trusted source opening for private history (CONTRACTS "Selection and information boundaries" 3).
 // P8's resolver turns a selection into a server-side record from the live registry; this module turns that record into
@@ -34,7 +35,7 @@ export function sourceGeneration(stat) {
  * @returns {Promise<{source: {provider: string, generation: string, handle: import('node:fs/promises').FileHandle,
  *   native: object|null, cwd: string|null}, close: () => Promise<void>}>}
  */
-export async function openHistorySource(record, { roots, open = fs.open, signal } = {}) {
+async function historyFile(record, roots) {
   if (!record || !PROVIDERS.has(record.provider)) throw new HistoryError('unavailable', 'unsupported format');
   const files = Array.isArray(record.files) ? record.files.filter(f => typeof f === 'string' && f) : [];
   if (!files.length) throw new HistoryError('unavailable', 'no source');
@@ -49,6 +50,22 @@ export async function openHistorySource(record, { roots, open = fs.open, signal 
   const realRoots = (await Promise.all((roots || []).map(realPath))).filter(Boolean);
   if (!realRoots.some(root => inside(file, root))) throw new HistoryError('unavailable', 'outside configured roots');
   if (!/\.jsonl$/i.test(file)) throw new HistoryError('unavailable', 'not a transcript');
+  return file;
+}
+
+export async function historyAvailable(record, roots) {
+  // OpenCode keeps conversations in its database: available when the record names a configured database file.
+  if (record?.provider === 'opencode') return opencodeDatabase(record, roots).then(() => true, () => false);
+  try {
+    const file = await historyFile(record, roots);
+    return (await fs.stat(file)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export async function openHistorySource(record, { roots, open = fs.open, signal } = {}) {
+  const file = await historyFile(record, roots);
   signal?.throwIfAborted();
 
   const handle = await open(file, 'r');
@@ -80,10 +97,14 @@ export async function openHistorySource(record, { roots, open = fs.open, signal 
  * @param {{resolve: (selection: object, options: {signal?: AbortSignal}) => Promise<object|null>,
  *   readHistory: Function, roots: Record<string, string[]>, open?: typeof fs.open}} options
  */
-export function createHistoryService({ resolve, readHistory, roots, open }) {
+export function createHistoryService({ resolve, readHistory, roots, open, readOpenCode = null }) {
   async function history(selection, { before = null, after = null, signal } = {}) {
     const record = await resolve(selection, { signal });
     if (!record) throw new HistoryError('unavailable', 'unknown selection');
+    if (record.provider === 'opencode') {
+      if (!readOpenCode) throw new HistoryError('unavailable', 'unsupported format');
+      return readOpenCode({ record, roots: roots.opencode ?? [], selection, before, after, signal });
+    }
     const { source, close } = await openHistorySource(record, { roots: roots[record.provider] ?? [], open, signal });
     try {
       return await readHistory({ source, selection, before, after, signal });

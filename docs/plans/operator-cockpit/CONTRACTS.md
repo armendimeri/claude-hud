@@ -81,8 +81,14 @@ These record what P8 built. The full error list and test evidence are in [the P8
 - **Request checks:** loopback peer and Host only, same Origin (required on POST), no proxy headers, and `X-HUD-Operator` on every private route (`1` on instance/pair/bootstrap, the token elsewhere). Responses are never cacheable and never carry CORS headers.
 - **Extra statuses:** 405 for HEAD/OPTIONS, 415 for a non-JSON pair, 429 for too many attempts, 503 `actions_unavailable` until a dispatcher is registered. An action body is size-checked (413) before its target is resolved.
 - **Targets:** a Claude subagent's resolved target carries `nativeAgentId`, because it has no session ID of its own.
-- **P8-01 seam:** P8 lazily calls `createDispatcher({clock, epoch, resolveAdapter})` once. `submit` returns a receipt, `receipt` returns a receipt or `null`, and errors are thrown as `{code, message, status}` with provider text removed. Issuing and signing `actionWindow` is open for P8-01 and P11.
+- **P8-01 seam:** P8 lazily calls `createDispatcher({clock, epoch, resolveAdapter})` once. `submit` returns a receipt, `receipt` returns a receipt or `null`, and errors are thrown as `{code, message, status}` with provider text removed.
 - **Public projection note:** a Codex session's first user message already appears publicly as its title. Do not assume user prompts never appear in the public snapshot.
+
+### Dispatcher accepted with P8-01 (2026-11-28)
+
+- P11 calls `dispatcher.issueActionWindow(target, adapterCaps)` with a fresh, complete capability sample for the authenticated target. The dispatcher signs its public and native identity, connection generation, revision, expiry and server epoch. A null window leaves the target observed-only.
+- A matching retry within its original five-minute window returns the retained receipt before live turn validation. After expiry, recover through receipt GET using the same authorized public selection and native identity. Reconciliation must correlate provider evidence to the original action and connection generation.
+- Registry lookup must return a stable adapter for its owned generation. The adapter's write conditionally targets the exact native turn and request. On disconnect or replacement, close the old transport so its outstanding promises settle. See the [dispatcher handoff](handoffs/P8-01-dispatch.md) for journal reclamation and capacity limits.
 
 ### Scene interface accepted with P2 (2026-11-27)
 
@@ -119,7 +125,7 @@ The frozen public exports are `snapshots`, `timeline`, `selectionKey`, `expected
 | P7-01/P11 → P3 | `client.history(selection,{before?,after?,signal})`, `client.capabilities(selection,{signal})`, `client.submit(selection,command,{signal})`, `client.receipt(selection,actionId,{signal})` return promises for private DTOs. | Client owns encoding, credentials, pairing expiry and errors. Aborting a fetch may cancel display only; action delivery may already have happened. P7 preview injects a public-only client with an unavailable reason. |
 | P4 → P8 | `readHistory({source,selection,before?,after?,signal}) => Promise<HistoryPage>`. Source is a trusted server reference with provider, generation and opened file handle. | Resolver owns opening, validation and finally closing the handle. Reader borrows it for the call, owns bounded byte reads, cursor validation and decoding. |
 | P9/P10 → P8-01 | `adapter.capabilities(target)`, `dispatch(target,action)`, `reconcile(target,receipt)` return promises. `close()` releases the connection. | Target is server-resolved with provider, native thread identity and connection generation. An adapter cannot choose another target on failure. Unknown provider capabilities default to an empty set of writes. |
-| P8-01 → P8/P11 | `createDispatcher({clock,epoch,resolveAdapter}) => {submit(target,command),receipt(target,actionId),close()}` | P8 accepts a fixture or unavailable implementation. P11 injects the actual dispatcher. Validate authentication in HTTP and target/turn/request validity again at dispatch. |
+| P8-01 → P8/P11 | `createDispatcher({clock,epoch,resolveAdapter}) => {issueActionWindow(target,adapterCaps),submit(target,command),receipt(target,actionId),close()}` | P8 accepts a fixture or unavailable implementation. P11 injects the dispatcher and uses its window issuer. Validate authentication in HTTP and target/turn/request validity again at dispatch. |
 
 ### Common fixture sequence
 

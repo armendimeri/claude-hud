@@ -11,6 +11,7 @@ import { createWindowsProcessLookup, pidAlive } from '../platform/windows-proces
 import { createClaudeRegistry } from '../sources/claude-registry.mjs';
 import { createClaudeTranscripts } from '../sources/claude-transcripts.mjs';
 import { createCodexRollouts } from '../sources/codex-rollouts.mjs';
+import { createOpenCodeSessions } from '../sources/opencode-sessions.mjs';
 import { createHookHandler, createHookSource } from '../sources/hooks.mjs';
 import { createTailReader } from '../sources/tail-reader.mjs';
 import { createProjectSource, projectsView } from '../sources/projects.mjs';
@@ -38,6 +39,7 @@ function createLiveEngine(config, lifetime, publisher, events) {
   } = config;
   const ROOTS = config.roots.map(root => ({ ...root, bedrock: false, hooks: false }));
   const CODEX_ROOTS = [...config.codexRoots];
+  const OPENCODE_DBS = [...(config.opencodeDbs || [])];
   const { redact, redactDeep, appendFeed, invalidate: scheduleState } = publisher;
 
   function start() {
@@ -51,6 +53,8 @@ function createLiveEngine(config, lifetime, publisher, events) {
     void registry.scan().then(claude.scanRecentTranscripts);
     codex.watch();
     void codex.scan(true);
+    void opencode.scan(true);
+    lifetime.signal.addEventListener('abort', () => opencode.close(), { once: true });
     lifetime.interval(poll, POLL_MS);
     externalUsageSource.start();
   }
@@ -144,6 +148,28 @@ function createLiveEngine(config, lifetime, publisher, events) {
     onToolDone(s, name) { if (isCodexQuestion(name)) clearNeedsYou(s); },
     onIdle: endSilentCodex, onChange: scheduleState,
   });
+  const opencode = createOpenCodeSessions({
+    databases: OPENCODE_DBS, lifetime, redact, summarizeTool, onCwd: setCwd,
+    onSession(id, metadata, tail) {
+      const s = getSession(id);
+      Object.assign(s, metadata);
+      s.agent = 'opencode'; s.tail = tail;
+      return s;
+    },
+    onActivity(s, ts) {
+      if (s.ended && ts > (s.endedAt || 0) && Date.now() - ts < SILENT_SESSION_MS) reopenSession(s);
+    },
+    onStatus: onOpenCodeStatus,
+    onTool(s, id, name, summary, ts, open) {
+      if (open) setHookStatus(s, 'busy', ts);
+      if (open && isCodexQuestion(name)) setNeedsYou(s, 'Question for you', 'question', ts);
+      if (ts >= hudStartedAt - 2000) feedTool(s, null, id, name, summary, ts);
+    },
+    onToolDone(s, name) { if (isCodexQuestion(name)) clearNeedsYou(s); },
+    onArchived(s, reason) { endSession(s, Date.now(), reason); },
+    onForget(s) { if (!s.ended) endSession(s, lastActivity(s) || Date.now(), null); dropSession(s); },
+    onChange: scheduleState,
+  });
   const ingestHook = createHookSource({
     recordFile: config.recordFile, redactDeep,
     onEvent: createHookHandler({
@@ -204,6 +230,20 @@ function createLiveEngine(config, lifetime, publisher, events) {
     }
   }
 
+
+  /** OpenCode (opencode-support D5): busy while a reply is written, a turn line when it completes or is interrupted. */
+  function onOpenCodeStatus(s, state, ts, key) {
+    if (state === 'busy') { setHookStatus(s, 'busy', ts); startTurn(s, ts); return; }
+    setHookStatus(s, 'idle', ts);
+    clearNeedsYou(s);
+    if (state === 'idle') return;
+    const aborted = state === 'aborted';
+    finishTurn(s, ts, !aborted);
+    if (ts >= hudStartedAt - 2000) {
+      pushFeed(s, aborted ? 'session' : 'done', aborted ? 'OpenCode turn interrupted' : 'OpenCode turn complete', ts,
+        `opencode-stop:${s.id}:${key}`, aborted ? null : 'turn-finished');
+    }
+  }
 
   function endSilentCodex(s, last, now) {
     if (!s.ended && last && now - last > SILENT_SESSION_MS) endSession(s, last, 'no recent Codex activity');
@@ -296,11 +336,18 @@ function createLiveEngine(config, lifetime, publisher, events) {
     const now = Date.now();
     registry.scan();
     codex.scan();
+    opencode.scan();
     for (const s of listSessions()) {
       // Keep Codex tails attached across idle expiry so appending to an old rollout reopens its session.
       if (s.agent === 'codex') {
         if (s.tail) reader.read(s.tail);
         endSilentCodex(s, lastActivity(s), now);
+        continue;
+      }
+      // OpenCode sessions stay attached to the source while ended, so new rows reopen the same session.
+      if (s.agent === 'opencode') {
+        const last = lastActivity(s);
+        if (!s.ended && last && now - last > SILENT_SESSION_MS) endSession(s, last, null);
         continue;
       }
       if (s.ended && now - s.endedAt > ENDED_KEEP_MS) { dropSession(s); continue; }
@@ -351,9 +398,9 @@ function createLiveEngine(config, lifetime, publisher, events) {
     }
     const alerts = alertsFor(list, account, now, liveAlerts, x => currentSessionTool(findSession(x.id), now));
     return projectSnapshot({
-      now, startedAt: hudStartedAt, host: HOSTNAME, hooksInstalled, codex: codex.monitoring(),
+      now, startedAt: hudStartedAt, host: HOSTNAME, hooksInstalled, codex: codex.monitoring(), opencode: opencode.monitoring(),
       sessions: list, projects: projectsView(planFiles.roots()), plans, board, alerts, account,
-      externalUsage: externalUsage.view(), push: phonePush.status, tokensToday: dailyTokens(reader.values(), now),
+      externalUsage: externalUsage.view(), push: phonePush.status, tokensToday: dailyTokens([...reader.values(), ...opencode.tails()], now),
     });
   }
 
@@ -361,7 +408,7 @@ function createLiveEngine(config, lifetime, publisher, events) {
   let usageHistory = null;
   function readUsageHistory() {
     usageHistory ??= import('../sources/usage-history.mjs').then(m => m.createUsageHistory({
-      roots: ROOTS, codexRoots: CODEX_ROOTS, redact, signal: lifetime.signal, task: lifetime.task,
+      roots: ROOTS, codexRoots: CODEX_ROOTS, opencodeDbs: OPENCODE_DBS, redact, signal: lifetime.signal, task: lifetime.task,
     }));
     return usageHistory.then(history => history.read(), error => { usageHistory = null; throw error; });
   }
@@ -373,7 +420,7 @@ function createLiveEngine(config, lifetime, publisher, events) {
     // History resolves through this registry and reads only inside the configured transcript and rollout roots.
     operator: {
       kind: 'live', findSession, summarizeTool, operatorDir: config.operatorDir,
-      roots: { claude: ROOTS.map(root => root.projects), codex: CODEX_ROOTS.map(dir => path.join(dir, 'sessions')) },
+      roots: { claude: ROOTS.map(root => root.projects), codex: CODEX_ROOTS.map(dir => path.join(dir, 'sessions')), opencode: OPENCODE_DBS },
     },
   };
 }

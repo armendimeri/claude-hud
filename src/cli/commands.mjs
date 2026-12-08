@@ -29,6 +29,7 @@ async function serve(config, demoMode) {
   if (!demoMode) {
     console.log(`Watching Claude Code in: ${config.roots.map(root => root.dir).join('  ')}`);
     console.log(`Watching Codex in: ${config.codexRoots.join('  ')}`);
+    if (config.opencodeDbs.length) console.log(`Watching OpenCode in: ${config.opencodeDbs.join('  ')}`);
   }
   if (!lan) return;
   const urls = Object.values(os.networkInterfaces()).flat()

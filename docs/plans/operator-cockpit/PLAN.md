@@ -1,6 +1,6 @@
 # Operator cockpit and session controls
 
-Status: **proposed** · Written 2026-11-27 · Checked against the code 2026-11-27. [Execution board](STATUS.md)
+Status: **building** · P9–P11 accepted. The packaged cold-start gate remains open in P12. [Execution board](STATUS.md)
 
 ## Start here
 
@@ -680,3 +680,96 @@ unchanged.
 - The full suite and the software-WebGL harness pass, and the zero-3D-at-startup gate still holds.
 - Native Iris Xe orbit p95 is under budget, and reduced motion and EFFECTS off skip the opening.
 - You compare the 7790 preview side by side with the P2-01 prototype and say yes.
+
+## Scene polish before the P6 review (added 2026-11-28)
+
+The owner asked for two changes to the installed cockpit before the P6 review continues:
+1. "We have a big massive circle going around THIS PC. Remove that."
+2. "The vitals are very separate from the whole thing. We want them to be a part of the 3D world."
+
+**What exists (checked in the code 2026-11-28).**
+- The circle is the **orbit track**: `buildOrbit()` in `src/web/cockpit/scene.mjs` draws a band at the orbit
+  radius R (`world.orbit.radius`) in the gaps between platforms, plus a tick ring just outside it, plus dashed radial
+  guides that run outward past each platform. With one project it reads as a near-full ellipse around the whole
+  scene (see `handoffs/design/redo/stills/sparse-live-1440.png`). It isn't the hub reactor: the reactor's own floor
+  rings are scaled by `HUB_SCALE` 0.34 and stay small.
+- Vitals are an HTML **drawer** opened by the toolbar's Vitals button (`ensureVitals()` / `drawVitals()` in
+  `src/web/views/cockpit-page.mjs`). The drawer shows the components from `src/web/components/vitals.mjs`:
+  - the agents-working reactor;
+  - Sessions, Subagents, Tokens today, Need you and Plans;
+  - Claude account limits: 5-hour and Weekly meters with their reset times, amber at 70 % or more;
+  - "Outside Claude Code": the external sources (`externals()`, source, model, window, a Delayed chip), which is
+    removed while discreet is on.
+- The scene already receives the `store` through `mountScene`. Totals, account and external data can therefore
+  reach the scene with **no change to the CONTRACTS scene interface**. Any new member is optional and additive, as
+  in P2.
+
+### Polish decisions (defaults, say if one is wrong)
+
+| # | Decision | Default |
+|---|---|---|
+| V7 ★ | What goes | Remove the orbit track band and its tick ring entirely. The hub → project links stay, because round 2 asked for visible links. The dashed radial guides past each platform go too: without the track they point at nothing. `layout.mjs` doesn't change: platforms keep their positions and `hubClear`, so slots, the layout tests and the harness layout checks stay valid. |
+| V8 ★ | Where the vitals live | They become **the hub's instruments**, because the totals are this PC's numbers. **(1) Gauges:** two thin holographic arc gauges on the floor around the reactor. The inner arc is the 5-hour limit and the outer is Weekly. Each fills by used %, turns amber at 70 % as in the drawer, and has a faint full-circle backing at low opacity. Their radius stays inside `hubClear`, so they never become another "big circle". **(2) Readout:** the hub caption grows into a projected HTML readout anchored to the hub, with "THIS PC", Tokens today, Plans and the two limit percentages with their reset times. Sessions, working, need you and subagents are already in the top bar and aren't repeated. **(3) Satellites:** each "Outside Claude Code" source is a small dim satellite node close to the hub, labelled with its source and model, amber when Delayed. Satellites are hidden in discreet, matching the drawer today. |
+| V9 | The Vitals button | In 3D mode the button eases the camera to the hub and expands the readout to full detail, including the external list. Pressing it again, or pressing Reset, restores the view. The drawer stays as the **fallback** for no-WebGL mode and the narrow list-only widths, so the HTML path and its smoke tests keep working. The readout is HTML text, so screen readers and the discreet name scan keep working. |
+| V10 | Look before install | P2-04 delivers 1440 × 900 native stills (sparse live, dense, the hub focused) and a 7790 preview. The PM checks the stills. **O-2:** the owner looks at 7790 and says yes **before** 7777 is reinstalled. The PM never switches 7777 without that yes. |
+| V11 | Budget | The same budget as V5 applies: native Iris Xe dense orbit p95 ≤ 33 ms. Gauges and satellites use the existing materials and geometry cache, and satellites are hidden first when quality steps down. |
+
+### P2-03 · Remove the orbit track
+
+**Agent** `scene` · **Model / effort** Anthropic: Sonnet 5.5 / medium · OpenAI: GPT 6.2 Sol / medium · depends on
+P2-02 · lane A · port 7790 · size S.
+
+**Scope.**
+- `src/web/cockpit/scene.mjs`: `buildOrbit()`, `orbitG`, `orbitMats` and `orbitGeos`. Delete them, or reduce them to
+  nothing, along with their disposal and calls.
+- `src/web/cockpit/harness/run-evidence.mjs`, only if a check counts orbit meshes.
+- Nothing in `layout.mjs`. Don't touch the hub → project links.
+
+**Gate.**
+- No mesh or line at the orbit radius. Assert it in the software-WebGL harness: no scene object whose geometry
+  radius equals `world.orbit.radius`. Alternatively, `stats()` reports zero orbit objects.
+- `node tests/run-all.mjs` passes, the software-WebGL harness passes, and the GPU resource count still returns to zero
+  on close.
+- A native 1440 × 900 sparse-live still from 7790 shows no ellipse around the scene.
+
+**Prompt.** `Do operator-cockpit/P2-03. Follow the workflow-run skill.`
+
+### P2-04 · Vitals in the 3D world
+
+**Agent** `scene` · **Model / effort** Anthropic: Opus 5.5 / high · OpenAI: GPT 6.2 Astra / high · depends on
+P2-03 · lane A · port 7790 · size M.
+
+**Scope.**
+- `src/web/cockpit/scene.mjs`: hub gauges, hub readout and satellites (V8).
+- `src/web/cockpit/scene.css`: readout styling in DESIGN.md glass.
+- `src/web/views/cockpit-page.mjs`: the Vitals button behaviour (V9). The drawer stays for fallback and narrow
+  widths.
+- `src/web/cockpit/projection.mjs`, only if a pure helper for totals, account or externals belongs there.
+- `src/web/cockpit/harness/run-evidence.mjs`: checks for gauges, readout and satellites, and discreet.
+- `tests/browser-smoke.mjs`: the vitals steps at lines ~1220 and ~1417 follow the new button. In 3D mode they assert
+  the hub readout. In fallback mode they still assert the drawer.
+- `tests/cockpit-layout.test.mjs`, if new label reservations need tests.
+
+Reuse `components/format.mjs` and the same thresholds as `vitals.mjs`. Don't fork new number formatting.
+
+**Gate.**
+- The readout shows the same Tokens today, Plans, 5-hour and Weekly values as the drawer for the same snapshot.
+  Assert this in the harness from one fixture.
+- Gauge fill tracks `pct` (0, 50, 75 and 100 % fixtures), and the gauge is amber at 70 % or more.
+- With discreet on, satellites are hidden and the discreet name scan of the readout finds nothing.
+- In fallback mode (vendor missing) and at 390 px, the drawer still opens with the old content.
+- The full suite and the software-WebGL harness pass. Zero 3D requests at startup still holds. GPU resources return
+  to zero on close.
+- Native Iris Xe dense orbit p95 ≤ 33 ms, with the opening still at 2.5 s or less and skippable.
+- Three native stills at 1440 × 900 are saved under `.hud-tmp/p2-04/` and linked from the handoff. The PM opens
+  them. Then the item is `handed-off` and **O-2 waits on the owner** (V10).
+
+**Prompt.** `Do operator-cockpit/P2-04. Follow the workflow-run skill.`
+
+### Run and order
+
+R-S1 = P2-03 → P2-04, done by one PM, one item at a time, **before** the P6 review resumes. The PM checks each item
+independently (W7) before dispatching the next. After the owner's yes on O-2, the PM reinstalls 7777 using the
+P2-02 deployment recipe ([handoff](handoffs/P2-02-scene.md#deployment)), then goes back to the P6 review and the
+P9–P12 queue. P7 and P7-01 stay accepted. The PM re-runs `tests/browser-smoke.mjs` after P2-04, because it touches the
+P7 shell.

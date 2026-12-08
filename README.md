@@ -1,6 +1,6 @@
 # Claude HUD
 
-One local web page, `http://127.0.0.1:7777`, that shows Claude Code and local Codex sessions on this PC, live, in
+One local web page, `http://127.0.0.1:7777`, that shows Claude Code, local Codex and OpenCode sessions on this PC, live, in
 every project:
 - what each session is doing, and which subagents it has started (and which subagent started which);
 - tokens per session and per subagent, and how full each one's context window is;
@@ -28,6 +28,7 @@ node hud.mjs install             add the HUD's hooks to every watched folder's s
 node hud.mjs uninstall           remove only the HUD's hooks from those files
 node hud.mjs autostart on|off    start the HUD at logon (Task Scheduler, no window), or stop doing so
                                  (`autostart on --lan` starts it open to the network)
+node hud.mjs operator pair      print a one-time code for private conversation history on this PC
 node hud.mjs lint [repo] [--json]  check a repository against the agent workflow standard (workflow/STANDARD.md)
 node hud.mjs selftest            check the model normaliser, redaction and plan parser
 node --test tests/                run the integration tests: each starts its own HUD on a free port over temp
@@ -108,6 +109,25 @@ Without the hooks the HUD still works: it reads the session list and the transcr
 models, tokens and subagents. The hooks add the live parts: the tool running right now, "needs you", and
 instant updates.
 
+### Cockpit and private conversation history
+
+Open **Cockpit** for the project map, or expand a session in **Cards**. Open its conversation to read the
+available transcript. On this PC, open the HUD at `http://127.0.0.1:7777` or `http://localhost:7777`,
+run `node hud.mjs operator pair` and enter the printed code in the inspector. If your HUD uses another port,
+pass `--port=<n>` to the command. Codes expire after five minutes and can be used once. Pair again if the HUD
+restarts or your browser session expires. **Discreet** masks identifying details and closes the conversation.
+
+| Local session | Conversation history | Follow-up, steering, answers and approvals |
+|---|---|---|
+| Claude Code CLI or VS Code | When the selected session or subagent has a supported local transcript | Use the original Claude session |
+| Claude Code on Bedrock | When a supported local transcript exists | Use the original Claude session |
+| Codex CLI, editor or App Server | When the selected thread or subagent has a supported local rollout | Use the original Codex session |
+| OpenCode TUI, `opencode run`, desktop or server | When the session or child session is in the local OpenCode database | Use the original OpenCode session |
+| Demo | Simulated conversation | Observed-only |
+
+The HUD reads local files without changing the project or starting a provider session. History availability can
+vary by provider version and log format. The paired inspector and the action API are local to this PC.
+
 ### Codex
 
 Codex monitoring starts automatically. The HUD follows rollout logs in `~/.codex/sessions` (or
@@ -133,6 +153,32 @@ The parser supports `session_meta`, `turn_context`, `response_item`, `event_msg`
 verified against the local Codex 0.162.0-alpha.17.2 format. Rollouts are an internal format that can change; unknown
 records are ignored. Official [Codex hooks](https://learn.chatgpt.com/docs/hooks) require trust review and are not
 installed by this integration.
+
+### OpenCode
+
+OpenCode monitoring starts automatically. OpenCode keeps its sessions in one SQLite database,
+`~/.local/share/opencode/opencode.db` (`$XDG_DATA_HOME/opencode/opencode.db` when set; the same path on Windows).
+Set `HUD_OPENCODE_DBS` to more database files, separated by `;` on Windows or `:` elsewhere, and
+`HUD_OPENCODE_DISABLED=1` to turn OpenCode off. The HUD reads it with Node's built-in `node:sqlite`: Node 22.13 and
+later load it as is, while Node 22.12 and earlier need `node --experimental-sqlite hud.mjs`. `autostart on` adds that
+flag when the Node in use knows it. Without it, OpenCode shows as unavailable in `/api/state` and everything else
+works as before.
+
+The database also holds OpenCode's account tokens and credentials. The HUD opens it read-only with `query_only` set,
+and its queries name only the `session`, `message`, `part` and `project` tables. It never writes, checkpoints or
+attaches the file. A test fails if another table name appears in the OpenCode readers.
+
+Cards and network details identify **OpenCode**. Sessions show their project, generated title (redacted), model,
+tool activity and tokens. Child sessions that OpenCode's `task` tool starts appear as subagents under their parent.
+A session is busy while a reply is being written, between the steps of one turn, and for two minutes after a
+prompt with no reply yet. It goes idle when the turn finishes, and it ends after ten minutes without activity, as with
+Codex. A running `question` tool shows as “needs you”. Permission prompts aren't recorded in the database, so they
+don't show.
+
+Models served by a local provider (a provider id such as `qwen-local`, `ollama` or `lmstudio`) show an **L / Local**
+badge. Their tokens appear on the session but not in **Tokens today** or on the **Usage** page, because they use
+no paid quota. Cloud providers (Anthropic, OpenAI, Bedrock and others) count, with each assistant message counted
+once on the day it was created. Verified against OpenCode 1.19.6.
 
 ## Using the page
 
@@ -227,6 +273,7 @@ about 12 seconds.
 | Status, plan, rollout and handoff Markdown boards under `docs/`, `Documentation/` or `doc/`, plus `docs/plans/*.md`, in each project with a session | Plan boards, the plan's state, unticked decisions and open questions, and the project's one-line headline. |
 | `~/.claude/settings.json` (and each other watched folder's) | The Bedrock flag `env.CLAUDE_CODE_USE_BEDROCK` and whether the HUD's hooks are installed. The installer backs up the file before adding or migrating HUD hook entries. The uninstall command removes those entries. |
 | `~/.claude.json` | Only `cachedUsageUtilization`: the 5-hour and weekly usage Claude Code caches itself. |
+| `~/.local/share/opencode/opencode.db` (read-only) | From `session`, `message`, `part` and `project` only: session ids, parent ids, folder, generated title (redacted), model and provider ids, message times, finish state and token counts, tool names with short summaries and their status. After pairing, the inspector also reads visible user and assistant text parts. Reasoning, tool output, injected (`synthetic`) text, accounts and credentials are never read. |
 | `CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` | Session metadata, short redacted title, model, effort, branch, cumulative tokens, reported context, tool names and short summaries, turn status, and subagent parent IDs. Read incrementally; reasoning, instructions and tool output are discarded. |
 | Local page and API clients | Full snapshots contain session and subagent state, output activity, turn timing, board links and changes, alerts, push status, and the recent feed. The VS Code action hands the session folder to the local URL handler when selected. The browser stores display preferences locally. |
 | Optional phone receiver (`HUD_PUSH_URL`) | The HUD sends the project label and request kind in a text POST with a fixed title header. Session titles, paths, commands, and session IDs stay on the HUD. |

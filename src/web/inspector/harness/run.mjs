@@ -135,7 +135,7 @@ try {
       // inspector-ux P3: the overview in each state, wide (640 px panel) and as a phone sheet, and folded with the conversation open.
       [1440, 900, 'inspector-1440-ov-needs', 'ov-needs'], [1440, 900, 'inspector-1440-ov-needs-terminal', 'ov-needs-terminal'], [1440, 900, 'inspector-1440-ov-working', 'ov-working'],
       [1440, 900, 'inspector-1440-ov-agents', 'ov-agents'], [1440, 900, 'inspector-1440-ov-sub', 'ov-sub'], [1440, 900, 'inspector-1440-ov-ended', 'ov-ended'],
-      [1440, 900, 'inspector-1440-ov-needs-wide', 'ov-needs-wide'], [1440, 900, 'inspector-1440-ov-sub-wide', 'ov-sub-wide'], [1440, 900, 'inspector-1440-ov-folded', 'ov-folded'],
+      [1440, 900, 'inspector-1440-ov-ctx-red', 'ov-ctx-red'], [1440, 900, 'inspector-1440-ov-needs-wide', 'ov-needs-wide'], [1440, 900, 'inspector-1440-ov-sub-wide', 'ov-sub-wide'], [1440, 900, 'inspector-1440-ov-folded', 'ov-folded'],
       [390, 844, 'inspector-390-ov-needs', 'ov-needs'], [390, 844, 'inspector-390-ov-sub', 'ov-sub'], [390, 844, 'inspector-390-ov-agents', 'ov-agents'], [390, 844, 'inspector-390-ov-folded', 'ov-folded']]) {
       await open(w, h);
       await ev(k => window.harness.show(k), kind);

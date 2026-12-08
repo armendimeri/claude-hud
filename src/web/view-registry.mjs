@@ -4,7 +4,33 @@ import { createSessionList } from './components/sessions.mjs';
 import { activity } from './views/activity.mjs';
 import { cards } from './views/cards.mjs';
 import { network } from './views/network.mjs';
-import { usage } from './views/usage.mjs';
+
+const usage = {
+  key: 'usage',
+  outlet: 'page',
+  stylesheet: new URL('./styles/usage.css', import.meta.url).href,
+
+  mount(element, context) {
+    const back = h('a', { class: 'usage-back', href: context.actions.dashboardUrl(), text: '← Dashboard' });
+    const status = h('p', { class: 'usage-state', role: 'status', text: 'Loading usage…' });
+    const loading = h('main', { class: 'usage' }, back, status);
+    let close = null;
+    element.append(loading);
+
+    import('./views/usage.mjs').then(module => {
+      if (!loading.isConnected) return;
+      const restoreFocus = document.activeElement === back;
+      loading.remove();
+      close = module.usage.mount(element, context);
+      if (restoreFocus) close.focusView();
+    }, () => txt(status, 'The Usage page could not be loaded.'));
+
+    return Object.assign(() => {
+      loading.remove();
+      close?.();
+    }, { focusView: () => close ? close.focusView() : back.focus({ preventScroll: true }) });
+  },
+};
 
 const cockpit = {
   key: 'cockpit',

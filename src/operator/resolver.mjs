@@ -9,7 +9,8 @@ import path from 'node:path';
 // - a Claude subagent resolves through both of its known aliases (agent id and Agent tool-use id) on the same parent;
 //   two different subagents claiming one alias are a conflict, and a subagent without its own transcript never falls
 //   back to the parent's file;
-// - a Codex child folded under a root must have a recorded ancestor chain that reaches that root;
+// - a Codex child folded under a root must have a recorded ancestor chain that reaches that root (an OpenCode child too);
+// - an OpenCode session resolves by its agent, whatever model provider it used, to its own database rows;
 // - two profiles holding a transcript for the same Claude session make history ambiguous (openHistorySource refuses).
 // The resolver never opens files. It returns paths for openHistorySource and a target for capabilities and actions.
 
@@ -23,7 +24,8 @@ export function validSelection(value) {
 }
 
 /** Transcript format for a target provider (CONTRACTS "History clarifications accepted with P4"). */
-export const formatFor = provider => provider === 'openai' ? 'codex' : provider === 'anthropic' || provider === 'bedrock' ? 'claude' : null;
+export const formatFor = provider => provider === 'openai' ? 'codex' : provider === 'anthropic' || provider === 'bedrock' ? 'claude'
+  : provider === 'opencode' ? 'opencode' : null;
 
 class Unresolved extends Error {
   constructor(reason) { super(reason); this.name = 'Unresolved'; this.reason = reason; }
@@ -97,6 +99,30 @@ export function createLiveResolver({ findSession, readSnapshot, claudeProjects =
     };
   }
 
+  function resolveOpenCode(root, view, selection) {
+    let s = root;
+    if (selection.agentId !== null) {
+      if (!view.agentIds.has(selection.agentId)) throw new Unresolved('agent not published');
+      s = findSession(selection.agentId);
+      if (!s || s.agent !== 'opencode') throw new Unresolved('unknown child');
+      let parentId = s.opencodeParent, depth = 0;
+      const seen = new Set([s.id]);
+      while (parentId !== root.id) {
+        if (!parentId || seen.has(parentId) || ++depth > MAX_CODEX_DEPTH) throw new Unresolved('ancestor chain');
+        seen.add(parentId);
+        const ancestor = findSession(parentId);
+        if (!ancestor || ancestor.agent !== 'opencode') throw new Unresolved('ancestor chain');
+        parentId = ancestor.opencodeParent;
+      }
+    }
+    const native = s.opencode;
+    if (!native?.db || !native.nativeId || s.tail?.owner?.session !== s) throw new Unresolved('no database');
+    return {
+      record: { provider: 'opencode', db: native.db, native: { sessionId: native.nativeId, agentId: null }, cwd: s.cwd ?? null },
+      target: { selection, provider: 'opencode', nativeSessionId: native.nativeId, connectionGeneration: null },
+    };
+  }
+
   /** @returns {{record: object, target: object}|null}  null when the selection is unknown or ambiguous. */
   function resolve(selection) {
     if (!validSelection(selection)) return null;
@@ -104,7 +130,8 @@ export function createLiveResolver({ findSession, readSnapshot, claudeProjects =
       const view = published(readSnapshot(), selection);
       const s = findSession(selection.sessionId);
       if (!s) return null;
-      const resolved = s.agent === 'codex' ? resolveCodex(s, view, selection) : resolveClaude(s, view, selection);
+      const resolved = s.agent === 'codex' ? resolveCodex(s, view, selection)
+        : s.agent === 'opencode' ? resolveOpenCode(s, view, selection) : resolveClaude(s, view, selection);
       return formatFor(resolved.target.provider) === resolved.record.provider ? resolved : null;
     } catch (error) {
       if (error instanceof Unresolved) return null;
@@ -126,7 +153,8 @@ export function createDemoResolver({ readSnapshot }) {
     try { view = published(readSnapshot(), selection); } catch { return null; }
     if (selection.agentId !== null && !view.agentIds.has(selection.agentId)) return null;
     const agent = selection.agentId === null ? view.session : view.session.subagents.find(a => a.id === selection.agentId);
-    const provider = view.session.agent === 'codex' ? 'openai' : view.session.provider === 'bedrock' ? 'bedrock' : 'anthropic';
+    const provider = view.session.agent === 'codex' ? 'openai' : view.session.agent === 'opencode' ? 'opencode'
+      : view.session.provider === 'bedrock' ? 'bedrock' : 'anthropic';
     return {
       record: { provider: formatFor(provider), synthetic: { title: agent.title || agent.description || 'Demo session', tool: agent.currentTool }, files: [] },
       target: { selection, provider, nativeSessionId: null, connectionGeneration: null },

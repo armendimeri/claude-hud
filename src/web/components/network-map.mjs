@@ -1,6 +1,6 @@
 import { EASE, easeOut } from './animation.mjs';
 import { h, s, setAttr, setData, show, txt } from './dom.mjs';
-import { ctxLevel, fmtAge, fmtPct, fmtTok, plural, provLetter, provName, shortModel, toolIcon } from './format.mjs';
+import { agentName, agentPrefix, ctxLevel, fmtAge, fmtPct, fmtTok, plural, provLetter, provName, shortModel, toolIcon } from './format.mjs';
 import { headline } from '../data/selectors.mjs';
 import { arcD, ellArc, hexPts, placeFlow } from './geometry.mjs';
 import { projectLabel, shownSessions, viewStatus, workText } from './sessions.mjs';
@@ -145,7 +145,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     if (mode === 'min') return ['', pct];
     const name = i.kind === 'session' ? (x.title || x.name || 'Untitled') : (x.type || 'agent');
     if (mode === 'short') return [name.length > 18 ? name.slice(0, 17).trimEnd() + '…' : name, `${pct} · ${tok}`];
-    const meta = `${x.agent === 'codex' ? 'Codex · ' : ''}${shortModel(x.model) || 'model ?'} · ${pct} · ${tok}`;
+    const meta = `${agentPrefix(x.agent)}${shortModel(x.model) || 'model ?'} · ${pct} · ${tok}`;
     if (mode === 'meta') return ['', meta];
     return [name, meta];
   }
@@ -257,7 +257,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     const x = i.x;
     if (i.kind === 'sat') return `${plural(i.count, 'finished subagent', 'finished subagents')}, folded. Enter expands them.`;
     const who = i.kind === 'session' ? `Session in ${x.project || 'an unknown project'}: ${x.title || x.name || 'untitled'}` : `Subagent ${x.type || ''}: ${x.description || ''}`;
-    return `${who}. ${x.agent === 'codex' ? 'Codex' : 'Claude Code'}. ${(STATUS[i.state] || STATUS.unknown)[1]}. ${shortModel(x.model) || 'Model unknown'} on ${provName(x.provider)}. ${fmtTok(headline(x.tokens))} tokens. Context ${x.context ? fmtPct(x.context.pct) : 'unknown'}.`;
+    return `${who}. ${agentName(x.agent)}. ${(STATUS[i.state] || STATUS.unknown)[1]}. ${shortModel(x.model) || 'Model unknown'} on ${provName(x.provider)}. ${fmtTok(headline(x.tokens))} tokens. Context ${x.context ? fmtPct(x.context.pct) : 'unknown'}.`;
   }
   function nodeCard(i) {
     const x = i.x;
@@ -270,7 +270,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
       h('div', { class: 'tc-t', text: i.kind === 'session' ? (x.title || x.name || 'Untitled session') : `${x.type || 'agent'}: ${x.description || ''}` }),
       work ? h('div', { class: 'tc-r work-label', text: work }) : null,
       h('div', { class: 'tc-r' }, h('b', { text: shortModel(x.model) || 'model unknown' }), x.effort ? h('span', { text: x.effort }) : null,
-        h('span', { text: '· ' + (x.agent === 'codex' ? 'Codex / ' : '') + provName(x.provider) }), h('span', { text: '· ' + (end ? 'ran ' + fmtAge(end - (x.startedAt || end)) : 'running ' + fmtAge(now() - (x.startedAt || now()))) })),
+        h('span', { text: '· ' + (x.agent && x.agent !== 'claude' ? agentName(x.agent) + ' / ' : '') + provName(x.provider) }), h('span', { text: '· ' + (end ? 'ran ' + fmtAge(end - (x.startedAt || end)) : 'running ' + fmtAge(now() - (x.startedAt || now()))) })),
       x.needsYou ? h('div', { class: 'tc-r c-alert' }, icon('alert'), h('span', { text: x.needsYou.reason })) : null,
       tool ? h('div', { class: 'tc-r' }, icon(toolIcon(tool.name)), h('b', { text: tool.name }), h('span', { class: 'trunc', style: 'max-width:240px', text: tool.summary || '' })) : null,
       h('div', { class: 'tc-r' }, h('span', { text: 'Tokens' }), h('b', { text: fmtTok(headline(t)) }), h('span', { text: `in ${fmtTok(t.input)} · out ${fmtTok(t.output)} · write ${fmtTok(t.cacheWrite)}` })),

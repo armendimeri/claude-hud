@@ -104,21 +104,25 @@ export function sessionView(s, now, projectForCwd) {
   };
 }
 
+/** The recorded parent of a Codex thread or an OpenCode child session. A child folds only under its own agent. */
+export const nativeParent = s => s?.agent === 'codex' ? s.codexParent || null : s?.agent === 'opencode' ? s.opencodeParent || null : null;
+
+/** Fold Codex threads and OpenCode child sessions under their root session, as subagents. */
 export function codexTree(list, findSession) {
   const byId = new Map(list.map(s => [s.id, s]));
   const hidden = new Set();
   for (const child of list) {
     const source = findSession(child.id);
     if (source?.codexInternal) { hidden.add(child.id); continue; }
-    let parentId = source?.codexParent, root = null, depth = 0;
+    let parentId = nativeParent(source), root = null, depth = 0;
     const seen = new Set([child.id]);
-    while (parentId && byId.has(parentId) && !seen.has(parentId)) {
+    while (parentId && byId.has(parentId) && !seen.has(parentId) && findSession(parentId)?.agent === source.agent) {
       seen.add(parentId); root = byId.get(parentId); depth++;
-      parentId = findSession(parentId)?.codexParent;
+      parentId = nativeParent(findSession(parentId));
     }
     if (!root || (parentId && seen.has(parentId))) continue;
-    root.subagents.push({ ...child, parentId: source.codexParent, depth, description: child.title || child.name,
-      type: source.kind || 'Codex', state: child.status === 'busy' || child.status === 'needs-you' ? 'running' : 'done',
+    root.subagents.push({ ...child, parentId: nativeParent(source), depth, description: child.title || child.name,
+      type: source.kind || (source.agent === 'opencode' ? 'OpenCode' : 'Codex'), state: child.status === 'busy' || child.status === 'needs-you' ? 'running' : 'done',
       endedAt: child.status === 'idle' ? child.lastActivityAt : child.endedAt, background: false });
     addTokens(root.tokensTree, child.tokens);
     if (child.status === 'busy' || child.status === 'needs-you') root.agentsRunning = (root.agentsRunning || 0) + 1;
@@ -168,7 +172,7 @@ export function createSessions({ startedAt, timeout, isAlive, pushFeed, closeSub
   }
   /** `worked`: a hook of work (anything but SessionStart / SessionEnd) has just arrived, whatever its own timestamp. */
   function settle(s, now = Date.now(), worked = false) {
-    if (s.agent === 'codex') { s.shown = true; s.pendingLine = null; s.resumeAt = 0; return; }
+    if (s.agent === 'codex' || s.agent === 'opencode') { s.shown = true; s.pendingLine = null; s.resumeAt = 0; return; }
     if (s.resumeAt) {
       const alive = !s.inRegistry || isAlive(s.pid);
       if (!s.ended || !alive) s.resumeAt = 0;

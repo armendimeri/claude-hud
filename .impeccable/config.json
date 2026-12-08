@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "src/web/cockpit/harness/index.html"
+        ],
+        "createdAt": "2026-12-03T00:21:31.032Z",
+        "reason": "Agent verified that this test-only harness is excluded from release archives and exercises the approved holographic cockpit styling."
+      }
+    ]
+  }
+}

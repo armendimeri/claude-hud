@@ -26,6 +26,14 @@ plan array, and `event` delivers a redacted feed line. Board links live in the s
 state and can change independently of a plan replacement. The browser reseeds on reconnect
 and reconciles feed history across connections. [SSE implementation](../src/http/sse.mjs)
 
+Cards and Cockpit share an inspector. The cockpit scene and private inspector load on demand.
+The separate loopback operator API uses a same-origin pairing cookie and tab token. History resolves
+the selected session or child against the live registry, confines the file to its configured source
+root, and returns bounded pages using generation-bound cursors. The runtime loads the operator service
+and provider registry on first private use. The current providers expose observation and supported
+local history. The dispatcher issues a signed action window only for a verified provider connection
+and capability, then checks the exact target and request at submit. [Operator setup](../README.md#cockpit-and-private-conversation-history)
+
 `GET /api/usage/history` returns the token usage of the last 30 local calendar days, per day and per model
 (`provider:model`), for Claude Code (main sessions and subagents) and Codex. It is read on demand by
 [usage-history.mjs](../src/sources/usage-history.mjs) from the transcripts and rollouts on disk and is never part of
@@ -34,8 +42,9 @@ counts with the *Tokens today* rules (Codex cumulative deltas; a Claude message 
 forked subagent's copy of its parent's last message isn't counted twice), so today's row equals the vital. Within a
 session folder (`<session>.jsonl` plus `<session>/subagents/`) the id counts from the main transcript if it holds it,
 else from the subagent file with the smallest path, whatever order the files are read in: the live reader does it with
-the session's tails (`claude-transcripts.mjs`), the history with `dedupeClaudeSessions()`. It keeps day × model sums
-and message ids per file, keyed by path, size and mtime, and caches the response for 60 s.
+the session's tails (`claude-transcripts.mjs`), the history with `dedupeClaudeSessions()`. Live tails retain each
+message contribution for the tail's lifetime and discover recent nested subagent transcripts at startup. History
+keeps day × model sums and message ids per file, keyed by path, size and mtime, and caches the response for 60 s.
 Demo mode serves deterministic synthetic history through the same route.
 The line rules both paths share (skipped metadata prefixes, `api-request` models, Bedrock message ids, token fields,
 Codex `codexTokens`) live only in [transcript-rules.mjs](../src/sources/transcript-rules.mjs).

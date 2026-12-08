@@ -50,6 +50,25 @@ export function claudeTokens(u) {
   return { input: num(u.input_tokens), output: num(u.output_tokens), cacheRead: num(u.cache_read_input_tokens), cacheWrite: num(u.cache_creation_input_tokens) };
 }
 
+/**
+ * OpenCode usage of one assistant message (a per-request value, not cumulative). OpenCode already reports `input`
+ * without cache reads and writes, and `reasoning` apart from `output`; reasoning is output, as in Codex rollouts.
+ */
+export function opencodeTokens(t) {
+  return { input: num(t?.input), output: num(t?.output) + num(t?.reasoning), cacheRead: num(t?.cache?.read), cacheWrite: num(t?.cache?.write) };
+}
+
+const OPENCODE_PROVIDERS = { anthropic: 'anthropic', openai: 'openai', 'amazon-bedrock': 'bedrock' };
+const LOCAL_PROVIDER = /local|ollama|lmstudio|llama[.-]?cpp|vllm|localhost/i;
+/**
+ * The HUD provider of an OpenCode `providerID`. A local model (an id such as `qwen-local` or `ollama`) is `local`:
+ * it uses no paid quota, so it counts in no usage total ("Tokens today", the Usage page), only in its session.
+ */
+export function opencodeProvider(providerID) {
+  const id = typeof providerID === 'string' ? providerID : '';
+  return OPENCODE_PROVIDERS[id] || (LOCAL_PROVIDER.test(id) ? 'local' : 'unknown');
+}
+
 /** Codex usage (cumulative per thread): cached and written input are split out of `input_tokens`. */
 export function codexTokens(u) {
   const cached = Math.min(num(u.cached_input_tokens), num(u.input_tokens));

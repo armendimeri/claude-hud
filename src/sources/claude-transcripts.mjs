@@ -6,6 +6,8 @@ import { AGENT_TOOLS, isObj, runsInBackground, str } from '../domain/tools.mjs';
 import { ENDED_KEEP_MS } from '../domain/sessions.mjs';
 import { apiRequestModel, claudeTokens, isApiRequestLine, isBedrockMessageId, isSkippedLine, skipLargeLine } from './transcript-rules.mjs';
 
+const SUBAGENT_DEPTH = 3;
+
 async function readJson(file) { try { return JSON.parse((await fsp.readFile(file, 'utf8')).replace(/^\uFEFF/, '')); } catch { return null; } }
 
 export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool, findSession, onRecentSession,
@@ -28,7 +30,8 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
   // usage-history.mjs). Every tail keeps its own copy in info.msgs with a `counted` flag, so the registry is just the
   // session's tails: when a better tail reports the id the current one gives it up, and when the counting tail is reset
   // (its file shrank or was replaced) the best remaining copy counts again. The reader never drops a tail, so a group
-  // lives exactly as long as its tails do.
+  // lives exactly as long as its tails do. Keep every message contribution for that lifetime so a late copy can still
+  // find the original and so resetting the winning tail can hand off any shared id.
   const sessionTails = new Map();     // lower-case session folder -> Set of tails
   function joinSession(t) {
     if (t.dedupe !== undefined) return;
@@ -141,7 +144,6 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
         countMsg(info, entry, bucketNow);
       }
       info.msgs.set(id, entry);
-      if (info.msgs.size > 4000) info.msgs.delete(info.msgs.keys().next().value);
       info.lastUsed = tok.input + tok.cacheRead + tok.cacheWrite;   // context: the latest turn only (D13)
     }
     if (!Array.isArray(m.content)) return;
@@ -226,7 +228,7 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
       try { ents = await fsp.readdir(d, { withFileTypes: true }); } catch { return; }
       for (const e of ents) {
         const f = path.join(d, e.name);
-        if (e.isDirectory()) { if (depth < 3) await walk(f, depth + 1); }
+        if (e.isDirectory()) { if (depth < SUBAGENT_DEPTH) await walk(f, depth + 1); }
         else if (/^agent-.+\.meta\.json$/i.test(e.name)) await readMeta(s, f);
       }
       for (const e of ents) {
@@ -263,7 +265,7 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
     return null;
   }
   function attachSessionTranscript(s, hint) {
-    if (s.agent === 'codex') return;
+    if (s.agent === 'codex' || s.agent === 'opencode') return;
     if (s.tail) return;
     const file = hint && fs.existsSync(hint) ? hint : findTranscript(s);
     if (!file) return;
@@ -300,6 +302,23 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
     }
   }
 
+  async function scanRecentSubagents(dir, sessionId, since, depth = 0) {
+    if (lifetime.signal.aborted) return;
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < SUBAGENT_DEPTH) await scanRecentSubagents(file, sessionId, since, depth + 1);
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
+      let stat;
+      try { stat = await fsp.stat(file); } catch { continue; }
+      if (stat.mtimeMs >= since && !findSession(sessionId)) await readTail(getTail(file));
+    }
+  }
+
   // At start: read every transcript touched today ("tokens today" survives a restart) or in the last two hours
   // (sessions that ended recently are shown as ended).
   const scanRecentTranscripts = lifetime.task(async function () {
@@ -316,27 +335,21 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
       try { ents = await fsp.readdir(dir, { withFileTypes: true }); } catch { continue; }
       for (const e of ents) {
         const f = path.join(dir, e.name);
+        if (e.isDirectory()) {
+          await scanRecentSubagents(path.join(f, 'subagents'), e.name, since);
+          continue;
+        }
+        if (!e.isFile() || !e.name.endsWith('.jsonl')) continue;
         let st;
         try { st = await fsp.stat(f); } catch { continue; }
-        if (e.isFile() && e.name.endsWith('.jsonl') && st.mtimeMs >= since) {
-          const id = e.name.slice(0, -6);
-          const s = findSession(id);
-          if (s) { attachSessionTranscript(s, f); continue; }
-          const t = getTail(f);
-          await readTail(t);
-          if (st.mtimeMs >= Date.now() - ENDED_KEEP_MS && t.info.lastTs) {
-            onRecentSession(id, f, t.info.lastTs);
-          }
-        } else if (e.isDirectory() && st.mtimeMs >= since) {
-          const sub = path.join(f, 'subagents');
-          let files = [];
-          try { files = await fsp.readdir(sub); } catch { continue; }
-          for (const n of files) {
-            if (!n.endsWith('.jsonl')) continue;
-            const sf = path.join(sub, n);
-            try { if ((await fsp.stat(sf)).mtimeMs < since) continue; } catch { continue; }
-            if (!findSession(e.name)) await readTail(getTail(sf));
-          }
+        if (st.mtimeMs < since) continue;
+        const id = e.name.slice(0, -6);
+        const s = findSession(id);
+        if (s) { attachSessionTranscript(s, f); continue; }
+        const t = getTail(f);
+        await readTail(t);
+        if (st.mtimeMs >= Date.now() - ENDED_KEEP_MS && t.info.lastTs) {
+          onRecentSession(id, f, t.info.lastTs);
         }
       }
     }

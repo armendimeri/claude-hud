@@ -19,6 +19,7 @@ export function readConfig({ env = process.env, argv = process.argv.slice(2), ho
     port: portFrom(env.HUD_PORT) ?? 7777,
     roots: discoverClaudeRoots(home, configDir, env.HUD_CLAUDE_DIRS),
     codexRoots,
+    opencodeDbs: opencodeDatabases(env, home),
     noAutoInstall: env.HUD_NO_AUTOINSTALL === '1',
     acceptUsage: env.HUD_ACCEPT_USAGE === '1',
     recordFile: env.HUD_RECORD ? path.resolve(env.HUD_RECORD) : null,
@@ -37,6 +38,21 @@ function operatorDir(env, home) {
     ? env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
     : env.XDG_STATE_HOME || path.join(home, '.local', 'state');
   return path.join(path.resolve(base), 'claude-hud', 'operator');
+}
+
+/**
+ * OpenCode's database (opencode-support): `$XDG_DATA_HOME/opencode/opencode.db`, else `~/.local/share/opencode/opencode.db`
+ * (OpenCode uses this path on Windows too), plus HUD_OPENCODE_DBS. HUD_OPENCODE_DISABLED=1 turns the source off.
+ */
+function opencodeDatabases(env, home) {
+  if (env.HUD_OPENCODE_DISABLED === '1') return [];
+  const data = env.XDG_DATA_HOME?.trim() || path.join(home, '.local', 'share');
+  const found = new Map();
+  for (const file of [path.join(data, 'opencode', 'opencode.db'), ...splitPaths(env.HUD_OPENCODE_DBS)].map(p => path.resolve(p))) {
+    const key = process.platform === 'win32' ? file.toLowerCase() : file;
+    if (!found.has(key)) found.set(key, file);
+  }
+  return [...found.values()];
 }
 
 function positiveNumber(value, fallback) {

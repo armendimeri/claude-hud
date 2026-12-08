@@ -32,7 +32,6 @@
 .gal-static.banners { position: static; transform: none; width: auto; }
 .gal-static .warnings { max-height: none; }
 .gal-static.tip { position: static; transform: none !important; opacity: 1; display: inline-block; }
-.gal-static.conn { position: static; }
 .gal-topbar .top { margin: 0; position: relative; }
 .gal-main { display: block; }
 .focus-demo { outline: 2px solid var(--arc); outline-offset: 2px; }

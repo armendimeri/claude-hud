@@ -290,7 +290,7 @@ const scenarios = {
     // Draft isolation across an ordinary switch while the panel stays open.
     m.handle.select(sibling); await settle();
     rec('B shows no question card and no A choice', qa('.insp-req[data-kind=question]').length === 0 && qa('input:checked').length === 0);
-    rec('B composer is disabled with the observed-only reason', q('.insp-compose').disabled && /observed only/.test(q('.insp-reason').textContent), q('.insp-reason').textContent);
+    rec('B shows the observed-only reason without a composer', !q('.insp-compose') && /observed only/.test(q('.insp-reason').textContent), q('.insp-reason').textContent);
     m.handle.select(parent); await settle();
     const back = qa('.insp-req[data-kind=question]');
     rec('A draft is back after switching away and returning', back.length === 2 && radio(back[0], 'question-date', 'today').checked && radio(back[0], 'question-format', 'csv').checked && radio(back[1], 'question-date', 'month').checked);
@@ -747,9 +747,14 @@ const scenarios = {
     const chips = q('.insp-chips').textContent;
     rec('provider, model and effort sit in the chips, not in a meta line', /Anthropic/i.test(chips) && /Claude Code · opus 5\.5 · high/i.test(chips), chips);
     const copy = q('.insp-copy', facts);
-    rec('the folder has a Copy button, 44 px high', !!copy && copy.getBoundingClientRect().height >= 44 && /Copy/.test(copy.textContent));
-    click(copy); await wait(120);
-    rec('Copy answers with Copied or, when the clipboard is refused, the Ctrl+C fallback', /Copied|Press Ctrl\+C/.test(copy.textContent), copy.textContent);
+    const cr = copy?.getBoundingClientRect(), vr = fact('folder').querySelector('.insp-fact-v').getBoundingClientRect();
+    rec('the folder Copy is an icon button named "Copy folder path", with no text', !!copy && copy.getAttribute('aria-label') === 'Copy folder path' && copy.textContent === '' && !!copy.querySelector('svg.ic'), copy?.outerHTML.slice(0, 120));
+    rec('it is 32 px drawn inside a 44 px hit area', cr.width === 44 && cr.height === 44 && getComputedStyle(copy, '::before').width === '32px' && getComputedStyle(copy, '::before').height === '32px', { box: [cr.width, cr.height], ring: [getComputedStyle(copy, '::before').width, getComputedStyle(copy, '::before').height] });
+    rec('it sits on the folder value\'s line, centred on it', Math.abs((cr.top + cr.bottom) / 2 - (vr.top + vr.bottom) / 2) <= 2 && cr.left >= vr.right - 1, { copy: [cr.top, cr.bottom, cr.left], value: [vr.top, vr.bottom, vr.right] });
+    click(copy); await wait(150);
+    rec('Copy answers with Copied or, when the clipboard is refused, the Ctrl+C fallback (label and glyph)', /Copied folder path|Folder path selected, press Ctrl\+C/.test(copy.getAttribute('aria-label')) && copy.dataset.state, copy.getAttribute('aria-label'));
+    await wait(1700);
+    rec('the button goes back to "Copy folder path" after 1.5 s', copy.getAttribute('aria-label') === 'Copy folder path' && !copy.dataset.state);
     const chart = q('[data-part="activity"] svg.activity-chart');
     rec('the 30-minute activity line is drawn', !!chart && (chart.querySelector('polyline').getAttribute('points') || '').length > 20);
     rec('screen readers get one vitals sentence', q('.insp-vitals').textContent === 'Context 82% · Tokens 70.8k', q('.insp-vitals').textContent);
@@ -799,7 +804,7 @@ const scenarios = {
     const row = rowsOf().find(r => /Review export/.test(r.textContent));
     rec('a row says its type, description and state', /Explore/.test(row.textContent) && /Running/.test(row.textContent), row.textContent);
     const state = rowsOf().map(r => r.dataset.s);
-    rec('rows keep the card\'s states: two running, one done', state.filter(x => x === 'running').length === 2 && state.filter(x => x === 'done').length === 1, state);
+    rec('running subagents come first, the done one last (H6)', state.join() === 'running,running,done', state);
     click(row); await settle();
     rec('clicking a subagent row makes it the inspected entity (inspect().key)', m.handle.inspect().key === entityKey(child), m.handle.inspect().key);
     rec('the title is the subagent, the host was told once, and the panel announced it', q('.insp-title').textContent === 'Review export' && picks.length === 1 && picks[0].agentId === child.agentId && events.length === 1, { picks, events });
@@ -819,6 +824,63 @@ const scenarios = {
     rec('Enter on a focused row selects it too', m.handle.inspect().key !== entityKey(parent) && picks.at(-1)?.agentId != null, m.handle.inspect().key);
     const attrs = [...host.querySelectorAll('*')].flatMap(el => [...el.attributes].map(a => `${el.tagName}.${a.name}=${a.value}`));
     rec('no subagent description or tool summary in any attribute', attrs.every(a => !/Review export|Write csv tests|csv\.mjs|Export ledger/.test(a)), attrs.filter(a => /Review export|Write csv tests|csv\.mjs|Export ledger/.test(a)));
+    m.close();
+  },
+
+  // H3, D2: context is red from 90 % in the inspector (the percentage stays the non-colour cue); 82 % stays amber; the card does not change.
+  async overviewContext(rec) {
+    const colorOf = name => { const p = document.createElement('span'); p.style.color = `var(${name})`; host.append(p); const c = getComputedStyle(p).color; p.remove(); return c; };
+    const red = mount({ store: ovStore('needs', 0, { context: { used: 184_000, window: 200_000, pct: 92 } }), readOnly: true });
+    await settle();
+    const ctx = q('[data-part="facts"] .m-ctx');
+    rec('92 % has the hot level and its number says so', ctx.dataset.lvl === 'hot' && ctx.querySelector('.mv').textContent === '92%' && /184k of 200k/.test(ctx.querySelector('.mn').textContent), { lvl: ctx.dataset.lvl, text: ctx.textContent });
+    rec('92 % is drawn in --alert (number and bar)', getComputedStyle(ctx.querySelector('.mv')).color === colorOf('--alert') && getComputedStyle(ctx.querySelector('.bar-f')).backgroundColor === colorOf('--alert'), { mv: getComputedStyle(ctx.querySelector('.mv')).color, bar: getComputedStyle(ctx.querySelector('.bar-f')).backgroundColor, alert: colorOf('--alert') });
+    red.close();
+    const amber = mount({ store: ovStore('needs', 0, { context: { used: 164_000, window: 200_000, pct: 82 } }), readOnly: true });
+    await settle();
+    const warn = q('[data-part="facts"] .m-ctx');
+    rec('82 % stays amber', warn.dataset.lvl === 'warn' && getComputedStyle(warn.querySelector('.mv')).color === colorOf('--amber') && getComputedStyle(warn.querySelector('.bar-f')).backgroundColor === colorOf('--amber'));
+    amber.close();
+    const edge = mount({ store: ovStore('needs', 0, { context: { used: 180_000, window: 200_000, pct: 90 } }), readOnly: true });
+    await settle();
+    rec('exactly 90 % is red', q('[data-part="facts"] .m-ctx').dataset.lvl === 'hot' && getComputedStyle(q('[data-part="facts"] .m-ctx .mv')).color === colorOf('--alert'));
+    edge.close();
+    // The card's own meter, outside the inspector, keeps amber at 92 %.
+    const probe = document.createElement('div');
+    probe.className = 'meters';
+    const meter = document.createElement('div'); meter.className = 'meter m-ctx'; meter.dataset.lvl = 'hot';
+    const mv = document.createElement('span'); mv.className = 'mv mono'; mv.textContent = '92%';
+    meter.append(mv); probe.append(meter); document.body.append(probe);
+    rec('the dashboard card\'s meter keeps amber at 92 % (inspector rule is scoped)', getComputedStyle(mv).color === colorOf('--amber'), getComputedStyle(mv).color);
+    probe.remove();
+    const fb = mount({ store: ovStore('needs', 0, { context: { used: 184_000, window: 200_000, pct: 92 } }), readOnly: true, options: { components: null } });
+    await settle();
+    rec('the text fallback is red at 92 % too', q('[data-part="ctx"]').dataset.lvl === 'hot' && getComputedStyle(q('[data-part="ctx"] .insp-fact-v')).color === colorOf('--alert'));
+    fb.close();
+  },
+
+  // H6, D2: running subagents first in the inspector; the card's own order is unchanged (the option is off by default).
+  async overviewSubOrder(rec) {
+    const kit = createOverviewComponents({ now: () => OV_NOW });
+    const mk = d => ({ ...ovBase.subagents[0], parentId: 'root', tokens: null, context: null, currentTool: null, endedAt: null, ...d });
+    const subs = [mk({ id: 'd1', state: 'done', startedAt: 1000, endedAt: 1500 }), mk({ id: 'p', state: 'done', startedAt: 2000, endedAt: 2500 }),
+      mk({ id: 'c', state: 'running', startedAt: 3000, parentId: 'p' }), mk({ id: 'r', state: 'running', startedAt: 4000 })];
+    const order = opts => {
+      const list = kit.components.subList();
+      document.body.append(list.el);
+      list.update(subs, 'root', null, opts);
+      const ids = [...list.el.querySelectorAll('.sub')].map(r => r.dataset.id);
+      list.el.remove();
+      return ids;
+    };
+    rec('default order is unchanged: start order, tree order (the dashboard card)', order().join() === 'd1,p,c,r', order());
+    rec('an explicit { runningFirst: false } is the same as the default', order({ runningFirst: false }).join() === 'd1,p,c,r');
+    rec('{ runningFirst: true }: a branch with a running subagent comes before a done one, children stay under their parent', order({ runningFirst: true }).join() === 'p,c,r,d1', order({ runningFirst: true }));
+    kit.close();
+    const m = mount({ store: ovStore('agents'), readOnly: true });
+    await settle();
+    const rows = qa('[data-part="subagents"] .sub').map(r => r.dataset.s);
+    rec('the inspector passes it on: running, running, done', rows.join() === 'running,running,done', rows);
     m.close();
   },
 
@@ -916,7 +978,8 @@ window.harness = {
     if (kind.startsWith('ov-')) {
       const wide = kind.endsWith('-wide'), name = kind.replace(/-wide$/, '');
       const spec = { 'ov-needs': ['needs', parent], 'ov-needs-terminal': ['needs', parent, { entrypoint: 'cli' }], 'ov-working': ['working', parent], 'ov-agents': ['agents', parent],
-        'ov-sub': ['agents', child], 'ov-ended': ['ended', parent], 'ov-folded': ['working', parent] }[name];
+        'ov-sub': ['agents', child], 'ov-ended': ['ended', parent], 'ov-folded': ['working', parent],
+        'ov-ctx-red': ['needs', parent, { context: { used: 184_000, window: 200_000, pct: 92 } }] }[name];
       const [state, selection, extra] = spec;
       mount({ selection, store: createFixtureStore(ovFrame(state, 0, extra || {}, selection)), overrides: showcaseOverrides(), readOnly: true });
       if (name === 'ov-folded') await openIt();

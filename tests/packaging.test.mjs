@@ -82,9 +82,9 @@ test('CLI and Windows task action resolve from the extracted distribution', { ti
   assert.deepEqual(await fs.readFile(settings), original);
 
   const taskModule = path.join(distribution, 'src', 'platform', 'windows-autostart.mjs');
-  const { scheduledTaskScript } = await import(pathToFileURL(taskModule));
+  const { RUNTIME_FLAGS, scheduledTaskScript } = await import(pathToFileURL(taskModule));
   const action = scheduledTaskScript('on', { port: hud.port, lan: true }).split('\n').find(line => line.startsWith('$action'));
-  assert.equal(action, `$action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\\conhost.exe') -Argument '--headless "${process.execPath.replaceAll("'", "''")}" "${entry.replaceAll("'", "''")}" --lan' -WorkingDirectory '${distribution.replaceAll("'", "''")}'`);
+  assert.equal(action, `$action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\\conhost.exe') -Argument '--headless "${process.execPath.replaceAll("'", "''")}" ${RUNTIME_FLAGS.map(flag => flag + ' ').join('')}"${entry.replaceAll("'", "''")}" --lan' -WorkingDirectory '${distribution.replaceAll("'", "''")}'`);
   assert.doesNotMatch(scheduledTaskScript('on', { port: hud.port, lan: false }), / --lan\b/);
   const invalid = await cli('autostart', 'unknown');
   assert.equal(invalid.status, 1);

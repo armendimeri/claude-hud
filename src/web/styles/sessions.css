@@ -98,5 +98,19 @@
 .cr-w .trunc { flex: 1; }
 .cr-w .mono { flex: none; }
 @container (max-width: 720px) { .crow { grid-template-columns: 96px 80px minmax(0, 1.7fr) 24px minmax(0, 1fr) 48px 40px 24px; } .cr-m, .crow[data-s=needs-you] .cr-w .mono { display: none; } }   /* the time waiting stays in the banner and the card */
-@container (max-width: 480px) { .crow { grid-template-columns: 96px minmax(0, 1fr) 48px 40px; height: 40px; } .cr-p, .cr-m, .cr-v, .cr-w, .cr-n { display: none; } }
+@container (max-width: 560px) {
+  .crow, .crow[data-work] {
+    grid-template: "title title title" "status tokens context" / minmax(0, 1fr) 48px 40px;
+    gap: 4px 8px;
+    height: auto;
+    padding: 8px 12px;
+  }
+  .cr-title { grid-area: title; }
+  .cr-title-line .cr-t { order: -1; flex: 1; }
+  .cr-title-line :is(.window-link, .inspect-btn) { min-width: 24px; min-height: 24px; }
+  .crow > .stag { grid-area: status; }
+  .cr-k { grid-area: tokens; }
+  .cr-c { grid-area: context; }
+  .cr-p, .cr-m, .cr-v, .cr-w, .cr-n { display: none; }
+}
 

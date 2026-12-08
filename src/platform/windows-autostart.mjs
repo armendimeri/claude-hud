@@ -9,6 +9,13 @@ const run = promisify(execFile);
 
 // autostart on|off (D8): a Task Scheduler task at logon. conhost --headless keeps the console window hidden.
 
+/**
+ * Node flags for the started HUD: the OpenCode source reads its database with node:sqlite, which Node 22.12 and earlier
+ * load only with --experimental-sqlite. Flags this Node does not know are left out.
+ */
+export const RUNTIME_FLAGS = ['--experimental-sqlite', '--disable-warning=ExperimentalWarning']
+  .filter(flag => process.allowedNodeEnvironmentFlags.has(flag.split('=')[0]));
+
 export function scheduledTaskScript(arg, { port: PORT, lan: LAN }) {
   const q = s => `'${String(s).replace(/'/g, "''")}'`;
   const task = 'Claude HUD';
@@ -16,7 +23,7 @@ export function scheduledTaskScript(arg, { port: PORT, lan: LAN }) {
   if (arg === 'on') {
     script = `$ErrorActionPreference = 'Stop'
 $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\\conhost.exe') -Argument ${q(`--headless "${process.execPath}" "${SCRIPT}"${LAN ? ' --lan' : ''}`)} -WorkingDirectory ${q(path.dirname(SCRIPT))}
+$action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\\conhost.exe') -Argument ${q(`--headless "${process.execPath}" ${RUNTIME_FLAGS.map(flag => flag + ' ').join('')}"${SCRIPT}"${LAN ? ' --lan' : ''}`)} -WorkingDirectory ${q(path.dirname(SCRIPT))}
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited

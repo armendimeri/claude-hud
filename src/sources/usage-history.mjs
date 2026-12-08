@@ -2,8 +2,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { addTokens, dayKey, modelInfo, normalizeModel, startOfDay, zero } from '../domain/models.mjs';
 import { isObj, str } from '../domain/tools.mjs';
+import fs from 'node:fs';
 import { API_REQUEST_CHAR_LIMIT, BEDROCK_MESSAGE_ID_PREFIX, PREFIX_BYTES, apiRequestModel, claudeTokens, codexTokens, isApiRequestLine,
-  isBedrockMessageId, isSkippedLine } from './transcript-rules.mjs';
+  isBedrockMessageId, isSkippedLine, opencodeProvider, opencodeTokens } from './transcript-rules.mjs';
 
 // Token usage history (token-history P1): the last HISTORY_DAYS local calendar days of usage, per day and per model,
 // read on demand from the Claude Code transcripts and Codex rollouts already on disk. Read-only: it writes nothing.
@@ -24,6 +25,10 @@ import { API_REQUEST_CHAR_LIMIT, BEDROCK_MESSAGE_ID_PREFIX, PREFIX_BYTES, apiReq
 //   Codex   records are cumulative: the per-record delta is counted, at the record's time, under the model of the
 //           latest `turn_context`; the provider is `session_meta.model_provider`. Lines before the first
 //           `session_meta` are ignored, as the live reader does.
+//   OpenCode each assistant `message` row of its SQLite database once (by its primary key), on the local day of
+//           `time_created`, under its recorded `modelID` and `providerID` (opencode-sessions.mjs counts the same rows);
+//           a local provider (opencodeProvider() === 'local') uses no quota and is not counted.
+//           Only the `message` table is read, through a read-only connection.
 // A record without a timestamp, or outside the window, is not counted. A final line without a newline is not read yet.
 //
 // Caching (D7): each file's day x model sums (and its message ids, for the session dedupe) are kept in memory, keyed by
@@ -191,6 +196,46 @@ export function dedupeClaudeSessions(entries) {
   return entries.map(e => replaced.get(e) ?? e.cells);
 }
 
+export const OPENCODE_HISTORY_SQL = `SELECT time_created, json_extract(data, '$.modelID') AS model_id,
+    json_extract(data, '$.providerID') AS provider_id, json_extract(data, '$.tokens') AS tokens
+  FROM message WHERE time_created >= ? AND json_extract(data, '$.role') = 'assistant'`;
+
+/** Day x model sums of one OpenCode database (read-only). Rows before `cutoffStart` are not read. */
+export function aggregateOpenCodeDb(DatabaseSync, file, { cutoffStart, cutoffDay }) {
+  const cells = new Map();
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    db.exec('PRAGMA query_only = 1; PRAGMA busy_timeout = 1000;');
+    for (const row of db.prepare(OPENCODE_HISTORY_SQL).all(cutoffStart)) {
+      let t = null;
+      try { t = JSON.parse(row.tokens); } catch {}
+      const tok = opencodeTokens(t);
+      if (!row.time_created || !(tok.input + tok.output + tok.cacheRead + tok.cacheWrite)) continue;
+      const day = dayKey(row.time_created);
+      if (day < cutoffDay) continue;
+      const agentProvider = opencodeProvider(row.provider_id);
+      if (agentProvider === 'local') continue;                 // a local model uses no quota (as the live count)
+      const mi = modelInfo(str(row.model_id) || null, { agentProvider });
+      addCell(cells, day, cellKey(mi.provider, mi.model ?? 'unknown'), tok, row.time_created);
+    }
+  } finally { db.close(); }
+  return { cells };
+}
+
+/** Every configured OpenCode database that exists, summed. Absent from `sources` when none exists. */
+async function readOpenCodeDbs(files, window, loadSqlite) {
+  const present = files.filter(file => fs.existsSync(file));
+  if (!present.length) return null;
+  let DatabaseSync;
+  try { ({ DatabaseSync } = await loadSqlite()); } catch { return { entries: [], source: { files: 0, readable: false } }; }
+  const entries = [];
+  for (const file of present) {
+    try { entries.push({ agent: 'opencode', rootBedrock: false, cells: aggregateOpenCodeDb(DatabaseSync, file, window).cells }); }
+    catch {}
+  }
+  return { entries, source: { files: entries.length, readable: entries.length > 0 } };
+}
+
 /** Day x model sums of one Codex rollout. Days before `cutoffDay` are dropped. */
 export async function aggregateCodexFile(fh, size, { cutoffDay, signal } = {}) {
   const cells = new Map();
@@ -332,13 +377,14 @@ export function assembleHistory({ now, window, entries, sources, redact = s => s
  * @param {object} options
  * @param {{projects: string, bedrock?: boolean}[]} options.roots  Claude folders; `bedrock` is read at each assembly.
  * @param {string[]} options.codexRoots  CODEX_HOME folders (their `sessions` subfolder is read).
+ * @param {string[]} [options.opencodeDbs]  OpenCode database files (read-only; a missing one is left out).
  * @param {(s: string) => string} [options.redact]  the snapshot's redactor, applied to model strings (D8).
  * @param {() => number} [options.clock]
  * @param {number} [options.ttlMs]  response cache lifetime.
  * @param {AbortSignal} [options.signal]  aborts a running scan when the HUD closes.
  * @param {(fn: Function) => Function} [options.task]  lifetime.task, so closing waits for a running scan.
  */
-export function createUsageHistory({ roots = [], codexRoots = [], redact = s => s, clock = Date.now, ttlMs = RESPONSE_TTL_MS,
+export function createUsageHistory({ roots = [], codexRoots = [], opencodeDbs = [], loadSqlite = () => import('node:sqlite'), redact = s => s, clock = Date.now, ttlMs = RESPONSE_TTL_MS,
   signal, task = fn => fn } = {}) {
   const cache = new Map();     // lower-case path -> {key, file, agent, root, session, main, size, mtimeMs, cutoffDay, cells, ids | messages}
   const stats = { scans: 0, filesOpened: 0, bytesRead: 0, lastScanMs: 0 };
@@ -409,9 +455,12 @@ export function createUsageHistory({ roots = [], codexRoots = [], redact = s => 
     const cached = [...cache.values()];
     const cells = dedupeClaudeSessions(cached);
     const entries = cached.map((e, i) => ({ agent: e.agent, cells: cells[i], rootBedrock: !!e.root?.bedrock }));
+    const opencode = await readOpenCodeDbs(opencodeDbs, window, loadSqlite);
+    if (opencode) entries.push(...opencode.entries);
     const result = assembleHistory({
       now: clock(), window, entries, redact,
-      sources: { claude: { files: counts.claude.files, readable: claude.readable }, codex: { files: counts.codex.files, readable: codex.readable } },
+      sources: { claude: { files: counts.claude.files, readable: claude.readable }, codex: { files: counts.codex.files, readable: codex.readable },
+        ...(opencode && { opencode: opencode.source }) },
     });
     stats.scans++;
     stats.lastScanMs = clock() - started;

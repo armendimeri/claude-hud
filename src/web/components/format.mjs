@@ -38,8 +38,12 @@ const TOOL_ICONS = { Bash: 'terminal', PowerShell: 'terminal', BashOutput: 'term
   spawn_agent: 'agent', update_plan: 'plan', request_user_input: 'bell', request_user_input_async: 'bell' };
 export const toolIcon = n => TOOL_ICONS[n] || 'tool';
 export const ctxLevel = p => p == null ? 'none' : p >= 90 ? 'hot' : p >= 70 ? 'warn' : 'ok';
-export const provName = p => p === 'openai' ? 'OpenAI' : p === 'bedrock' ? 'Bedrock' : p === 'anthropic' ? 'Anthropic' : 'Unknown';
-export const provLetter = p => p === 'openai' ? 'O' : p === 'bedrock' ? 'B' : p === 'anthropic' ? 'A' : '?';
+/** The coding agent a session runs in (opencode-support §4.6). Views use this, never their own comparisons. */
+export const agentName = a => a === 'codex' ? 'Codex' : a === 'opencode' ? 'OpenCode' : a === 'cline' ? 'Cline' : 'Claude Code';
+/** "Codex · " or "OpenCode · " before a model; nothing for Claude Code, the default agent. */
+export const agentPrefix = a => a && a !== 'claude' ? agentName(a) + ' · ' : '';
+export const provName = p => p === 'openai' ? 'OpenAI' : p === 'bedrock' ? 'Bedrock' : p === 'anthropic' ? 'Anthropic' : p === 'local' ? 'Local' : 'Unknown';
+export const provLetter = p => p === 'openai' ? 'O' : p === 'bedrock' ? 'B' : p === 'anthropic' ? 'A' : p === 'local' ? 'L' : '?';
 // The needs-you reason where room is short: "Allow Bash", "Question".
 export function shortReason(r) {
   const m = /^Permission:\s*(.+)$/i.exec(r || '');

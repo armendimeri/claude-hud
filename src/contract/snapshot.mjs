@@ -1,6 +1,6 @@
 /**
  * A published snapshot. Times are epoch milliseconds except for the uptime duration.
- * The provider and board DTOs retain their existing JSON shapes. Demo snapshots omit codex.
+ * The provider and board DTOs retain their existing JSON shapes. Demo snapshots omit codex and opencode.
  * @typedef {object} HudSnapshot
  * @property {number} now
  * @property {number} uptime
@@ -20,6 +20,7 @@
  * @property {string | null} externalError
  * @property {{ enabled: boolean, lastError: string | null }} push
  * @property {{ readable: boolean, error: string | null, directories: string[] }} [codex]
+ * @property {{ readable: boolean, error: string | null }} [opencode]  OpenCode database status (live only; no paths)
  */
 
 /**

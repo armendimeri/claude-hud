@@ -675,10 +675,12 @@ test('capabilities and actions go through injected adapter and dispatcher slots'
   let closes = 0, deps = null, failing = false;
   const p = await profile(t);
   const hud = await serve(t, p, { operator: {
+    resolveConnection: target => target.provider === 'anthropic' ? 'fixture-generation' : null,
     resolveAdapter: target => target.provider === 'anthropic' ? (failing ? { capabilities: async () => { throw new Error('PRIVATE provider text'); } } : adapter) : null,
     createDispatcher(value) {
       deps = value;
       return {
+        issueActionWindow: () => 'fixture-issued-window',
         async submit(target, command) {
           calls.push({ target, command });
           if (command.actionId !== ACTION_ID) throw Object.assign(new Error('This question has closed.'), { code: 'stale_request', status: 409 });
@@ -697,7 +699,7 @@ test('capabilities and actions go through injected adapter and dispatcher slots'
   assert.equal(deps.epoch, browser.state.epoch);
   assert.deepEqual(caps.available, ['history', 'answer']);
   assert.deepEqual(caps.pending, fixtureCapabilities.question.pending);
-  assert.equal(caps.actionWindow, fixtureCapabilities.question.actionWindow);
+  assert.equal(caps.actionWindow, 'fixture-issued-window');
   // A provider without an adapter (disabled) stays observed-only.
   assert.equal((await browser.get(capsPath(sel(IDS.root)))).json.reason, 'observed_only');
 
@@ -706,7 +708,7 @@ test('capabilities and actions go through injected adapter and dispatcher slots'
   const submitted = await browser.post(actionsPath(sel(IDS.parent, IDS.agent)), command);
   assert.deepEqual(submitted.json, { actionId: ACTION_ID, status: 'pending', at: 1 });
   assert.deepEqual(calls[0].target, { selection: sel(IDS.parent, IDS.agent), provider: 'anthropic', nativeSessionId: IDS.parent,
-    nativeAgentId: IDS.agent, connectionGeneration: null });
+    nativeAgentId: IDS.agent, connectionGeneration: 'fixture-generation' });
   const stale = await browser.post(actionsPath(sel(IDS.parent)), { ...command, actionId: '00c0ffee-0000-4000-8000-000000000009' });
   assert.deepEqual([stale.status, stale.json], [409, { code: 'stale_request', message: 'This question has closed.' }]);
   assert.equal((await browser.post(actionsPath(sel(IDS.parent)), { ...command, actionId: 'not-a-uuid' })).status, 400);

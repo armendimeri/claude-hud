@@ -256,6 +256,9 @@ test("today's history total equals the live Tokens-today rule on the same files"
   await writeFile(path.join(project, 's1', 'subagents', 'agent-q.jsonl'), [
     claudeLine({ id: 'c', model: 'claude-haiku-5-5', ts: at, tok: [4, 4, 4, 4] }),
   ]);
+  // Appending to an existing subagent transcript leaves its session directory's mtime unchanged.
+  const oldSessionTime = new Date(now - 2 * 24 * HOUR);
+  await fs.utimes(path.join(project, 's1'), oldSessionTime, oldSessionTime);
   await writeFile(path.join(codexRoots[0], 'sessions', '2026', '11', '30', 'rollout-b.jsonl'), [
     codexLine('session_meta', { id: 't1', model_provider: 'openai' }, at),
     codexLine('turn_context', { model: 'gpt-5.5' }, at),
@@ -323,14 +326,18 @@ test('a message id in a main transcript and its subagent transcripts counts once
   ]);
   await writeFile(g, [claudeLine({ id: 'msg_ss', model: 'claude-haiku-5-5', ts: at, tok: [3, 3, 3, 3] })]);
   await writeFile(h, [forkRef(at), claudeLine({ id: 'msg_ss', model: 'claude-haiku-5-5', ts: at, tok: [3, 3, 3, 3] })]);
-  await writeFile(nested, [forkRef(at), claudeLine({ id: 'msg_main', model: 'claude-sonnet-5-5', ts: at, tok: [1, 1, 1, 1] })]);
+  await writeFile(nested, [
+    forkRef(at),
+    claudeLine({ id: 'msg_main', model: 'claude-sonnet-5-5', ts: at, tok: [1, 1, 1, 1] }),
+    claudeLine({ id: 'msg_nested', model: 'claude-sonnet-5-5', ts: at, tok: [6, 6, 6, 6] }),
+  ]);
   await writeFile(other, [claudeLine({ id: 'msg_fork', model: 'claude-sonnet-5-5', ts: at, tok: [5, 5, 5, 5] })]);   // another session folder
 
-  const expected = tokens(4 + 1 + 2 + 3 + 5, 1889 + 1 + 2 + 3 + 5, 98663 + 1 + 2 + 3 + 5, 416 + 1 + 2 + 3 + 5);
+  const expected = tokens(21, 1906, 98680, 433);
   const res = await createUsageHistory({ roots, clock: () => now }).read();
   assert.deepEqual(res.daily.at(-1).tokens, expected);
-  // msg_fork (main), msg_main, msg_sub and s2's msg_fork; msg_ss once.
-  assert.deepEqual(res.models.map(m => [m.key, m.messages]), [['anthropic:claude-sonnet-5-5', 4], ['anthropic:claude-haiku-5-5', 1]]);
+  // msg_fork (main), msg_main, msg_sub, msg_nested and s2's msg_fork; msg_ss once.
+  assert.deepEqual(res.models.map(m => [m.key, m.messages]), [['anthropic:claude-sonnet-5-5', 5], ['anthropic:claude-haiku-5-5', 1]]);
   assert.deepEqual(res.sources.claude, { files: 6, readable: true });
 
   // Live, through the startup scan (folder order) and through the watcher in two opposite orders: always the same.
@@ -344,8 +351,31 @@ test('a message id in a main transcript and its subagent transcripts counts once
     assert.deepEqual(live.tokensOf(fork), tokens(2, 2, 2, 2));
     assert.deepEqual(live.tokensOf(g), tokens(3, 3, 3, 3));
     assert.deepEqual(live.tokensOf(h), zero());
-    assert.deepEqual(live.tokensOf(nested), zero());
+    assert.deepEqual(live.tokensOf(nested), tokens(6, 6, 6, 6));
     assert.deepEqual(live.tokensOf(other), tokens(5, 5, 5, 5));
+  }
+});
+
+test('session dedupe: a fork copy still counts once after thousands of newer messages', async t => {
+  const dir = await tempDir(t);
+  const now = Date.now();
+  const at = Math.max(startOfDay(now), now - 10 * 60_000);
+  const roots = [{ projects: path.join(dir, 'projects') }];
+  const project = path.join(roots[0].projects, 'p');
+  const main = path.join(project, 's1.jsonl');
+  const fork = path.join(project, 's1', 'subagents', 'agent-f.jsonl');
+  const usage = (id, input) => claudeLine({ id, model: 'claude-sonnet-5-5', ts: at, tok: [input, 0, 0, 0] });
+  await writeFile(main, [usage('msg_fork', 7), ...Array.from({ length: 4000 }, (_, i) => usage(`msg_${i}`, 1))]);
+  await writeFile(fork, [forkRef(at), usage('msg_fork', 3)]);
+
+  const expected = tokens(4007, 0, 0, 0);
+  const history = await createUsageHistory({ roots, clock: () => now }).read();
+  assert.deepEqual(history.daily.at(-1).tokens, expected);
+  for (const order of [[main, fork], [fork, main]]) {
+    const live = liveByWatch(roots);
+    for (const file of order) await live.change(file);
+    assert.deepEqual(dailyTokens(live.reader.values(), now), expected, `first read ${path.basename(order[0])}`);
+    assert.deepEqual(live.tokensOf(fork), zero());
   }
 });
 

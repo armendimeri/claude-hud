@@ -73,7 +73,9 @@ try {
     await pause(Number(args.wait || 1500));
     const s = await stats();
     console.log(JSON.stringify({ renderer: s.renderer, dpr: s.dpr, calls: s.calls, nodes: s.nodes, quality: s.quality, interval: s.interval, cpu: s.cpu, seg: s.seg, hidden: s.hiddenLabels }));
-    await shot(String(args.name || 'check.png'));
+    if (args.eval) console.log(JSON.stringify(await ev(new Function('return (' + args.eval + ')'))));
+    if (args.clip) { const [x, y, w, h] = String(args.clip).split(',').map(Number); writeFileSync(path.join(outDir, String(args.name || 'check.png')), Buffer.from((await call('Page.captureScreenshot', { format: 'png', clip: { x, y, width: w, height: h, scale: 2 } })).data, 'base64')); }
+    else await shot(String(args.name || 'check.png'));
   }
   if (cmd === 'profile') {
     await open(String(args.url || '?data=dense&opening=0&sim=0&quality=0'));
@@ -120,7 +122,7 @@ try {
   if (cmd === 'stills') {
     const live = String(args.live || 'http://127.0.0.1:7790');
     const list = [
-      ['sparse-live-1440.png', `?api=${encodeURIComponent(live)}&opening=0&quality=0`, 2600],
+      ['sparse-live-1440.png', `?api=${encodeURIComponent(live)}&opening=0&quality=0&discreet=1`, 2600],
       ['sparse-fixture-1440.png', '?data=sparse&opening=0&sim=0&quality=0', 1800],
       ['dense-1440.png', '?data=dense&opening=0&sim=0&quality=0', 1800],
       ['selected-inspector-1440.png', '?data=dense&opening=0&sim=0&quality=0&select=first', 2200],

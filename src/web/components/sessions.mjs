@@ -1,5 +1,5 @@
 import { h, setAttr, setData, show, txt } from './dom.mjs';
-import { ctxLevel, fmtInt, fmtPct, fmtTok, plural, provLetter, provName, shortModel, shortReason, toolIcon } from './format.mjs';
+import { agentName, agentPrefix, ctxLevel, fmtInt, fmtPct, fmtTok, plural, provLetter, provName, shortModel, shortReason, toolIcon } from './format.mjs';
 import { headline } from '../data/selectors.mjs';
 import { entityKey } from './entity-key.mjs';
 import { glyph, icon, provBadge, statusTag } from './status.mjs';
@@ -222,11 +222,14 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
     };
   }
   // A session's subagents in tree order; deeper than 3 levels, and old finished ones beyond 4, fold into one line.
-  function subTree(subs, rootId) {
+  // `runningFirst` (default off, the card keeps start order): at each level, branches with a running subagent come first.
+  function subTree(subs, rootId, runningFirst = false) {
     const ids = new Set(subs.map(a => a.id)), kids = new Map();
     for (const a of subs) { const p = ids.has(a.parentId) ? a.parentId : rootId; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(a); }
-    const out = [];
-    const walk = (p, d) => { for (const a of (kids.get(p) || []).sort((x, y) => (x.startedAt || 0) - (y.startedAt || 0))) { out.push([a, d]); walk(a.id, d + 1); } };
+    const out = [], live = new Map();
+    const hasRunning = a => { if (!live.has(a.id)) live.set(a.id, a.state === 'running' || (kids.get(a.id) || []).some(hasRunning)); return live.get(a.id); };
+    const rank = a => runningFirst && hasRunning(a) ? 0 : 1;
+    const walk = (p, d) => { for (const a of (kids.get(p) || []).sort((x, y) => rank(x) - rank(y) || (x.startedAt || 0) - (y.startedAt || 0))) { out.push([a, d]); walk(a.id, d + 1); } };
     walk(rootId, 1);
     return { list: out, kids };
   }
@@ -236,9 +239,9 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
     const rows = new Map();
     return {
       el,
-      update(subs, rootId, plans) {
+      update(subs, rootId, plans, { runningFirst = false } = {}) {
         show(el, subs.length > 0);
-        const { list, kids } = subTree(subs, rootId);
+        const { list, kids } = subTree(subs, rootId, runningFirst);
         const keepUp = new Set();
         const runningBelow = id => (kids.get(id) || []).some(k => k.state === 'running' || runningBelow(k.id));
         for (const [a] of list) if (a.state === 'done' && runningBelow(a.id)) keepUp.add(a.id);
@@ -285,7 +288,7 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
         tag.set(vs);
         const t = x.title || x.name || 'Untitled session';
         txt(title, t); title.dataset.tip = t;
-        txt(mChip, [x.agent === 'codex' ? 'Codex' : 'Claude Code', shortModel(x.model) || 'model unknown', x.effort].filter(Boolean).join(' · '));
+        txt(mChip, [agentName(x.agent), shortModel(x.model) || 'model unknown', x.effort].filter(Boolean).join(' · '));
         setData(mChip, 'tip', x.modelRaw ? 'Model id: ' + x.modelRaw : null);
         show(bChip, !!x.branch); txt(bName, x.branch || ''); setData(bChip, 'tip', x.branch ? 'Branch ' + x.branch : null);
         prov.set(x.provider, x.modelRaw);
@@ -331,7 +334,7 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
         openWindow.set(x); inspect.set(x);
         const title = x.title || x.name || 'Untitled session'; txt(t, title); t.dataset.tip = title;
         setData(el, 'work', work.set(x.work, cxt.plans) ? '1' : null);
-        txt(m, (x.agent === 'codex' ? 'Codex · ' : '') + shortModel(x.model)); setData(m, 'tip', x.modelRaw);
+        txt(m, agentPrefix(x.agent) + shortModel(x.model)); setData(m, 'tip', x.modelRaw);
         txt(v, provLetter(x.provider)); setData(v, 'p', x.provider); setData(v, 'tip', 'Runs on ' + provName(x.provider));
         let ic = 'clock', w = '';
         since(wTm, null); age(wTm, null);

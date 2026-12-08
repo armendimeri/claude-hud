@@ -65,3 +65,11 @@ Select one available runner per phase. The [implementation plan](PLAN.md#impleme
 ## P12
 
 [Verify packaged build and close](PLAN.md#p12) · Anthropic: Opus 5.5 / high · OpenAI: GPT 6.2 Astra / high
+
+## P2-03
+
+[Remove the orbit track](PLAN.md#p2-03--remove-the-orbit-track) · Anthropic: Sonnet 5.5 / medium · OpenAI: GPT 6.2 Sol / medium
+
+## P2-04
+
+[Vitals in the 3D world](PLAN.md#p2-04--vitals-in-the-3d-world) · Anthropic: Opus 5.5 / high · OpenAI: GPT 6.2 Astra / high

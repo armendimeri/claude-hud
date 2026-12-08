@@ -16,7 +16,7 @@
 .hl[data-c=agent] { --c: var(--agent); }
 .hl[data-c=dim] { --c: var(--ink-2); }
 .cs-labels [hidden] { display: none; }
-.cs-online { position: absolute; top: 15%; left: 0; right: 0; text-align: center; color: var(--arc); font: 700 18px/1.5 var(--f-disp); letter-spacing: .2em; text-shadow: 0 0 16px var(--arc); }
+.cs-online { position: absolute; top: 15%; left: 0; right: 0; text-align: center; color: var(--arc); font: 700 18px/1.5 var(--f-display, system-ui); letter-spacing: .2em; text-shadow: 0 0 16px var(--arc); }
 .cs-controls { position: absolute; display: flex; right: 12px; bottom: 6px; gap: 8px; }
 .cs-controls .cs-btn { min-height: 44px; border-radius: 24px; background: rgba(4, 9, 15, .9); color: var(--arc); }
 .cs-controls .cs-btn:hover { background: var(--arc-06); }
@@ -68,7 +68,7 @@
 .ro-close::after { content: ''; position: absolute; inset: -6px; }
 .ro-close:hover { color: var(--ink); border-color: var(--arc-35); }
 .ro-close[hidden], .ro-card[hidden] { display: none; }
-.ro-name { display: block; font: 700 11px/1 var(--f-disp); letter-spacing: .3em; color: var(--arc); text-shadow: 0 0 10px rgba(var(--arc-rgb), .8); white-space: nowrap; }
+.ro-name { display: block; font: 700 11px/1 var(--f-display, system-ui); letter-spacing: .3em; color: var(--arc); text-shadow: 0 0 10px rgba(var(--arc-rgb), .8); white-space: nowrap; }
 .ro-word { display: block; margin-top: 5px; font: 600 11px/1 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .cs-readout[data-wait="1"] .ro-word { color: var(--alert); }
 .ro-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 2px 10px; margin: 8px 0 0; padding-top: 6px; border-top: 1px solid rgba(var(--arc-rgb), .16); }
@@ -148,15 +148,28 @@
 .cs-row-time { text-align: right; }
 .cs-row:hover { background: var(--arc-06, rgba(41, 230, 255, .06)); }
 .cs-row.is-selected { outline: 2px solid var(--arc); outline-offset: -2px; }
-.cs-row.is-focus { box-shadow: inset 4px 0 0 var(--arc); }
+.cs-row.is-focus { background: var(--arc-15); }
 .cs-row-head { display: flex; align-items: center; min-height: 32px; padding: 0 16px; color: var(--ink-2); background: var(--arc-06, rgba(41, 230, 255, .06)); }
 .cs-list:focus-visible { outline: none; }
 .cockpit-scene:not([data-mode="3d"]) .cs-list:focus-visible { outline: 2px solid var(--arc); outline-offset: -2px; }
 
-/* While reconnecting the picture is last known state: dimmed and desaturated, as in the dashboard. */
-.cockpit-scene[data-connection="reconnecting"] .cs-canvas, .cockpit-scene[data-connection="reconnecting"] .cs-labels, .cockpit-scene[data-connection="reconnecting"] .cs-list { opacity: .5; filter: grayscale(.6); }
+/* The canvas recedes while the HTML labels and cached rows remain readable. */
+.cockpit-scene[data-connection="reconnecting"] .cs-canvas { opacity: .7; filter: grayscale(.4); }
 
 /* Reduced motion: no animation in the scene. The spinning glyph is a static open ring and the word carries the state. */
 @media (prefers-reduced-motion: reduce) { .cockpit-scene .gl.spin { animation: none; } }
 .rm .cockpit-scene .gl.spin { animation: none; }
-@media (max-width: 600px) { .cs-row { grid-template-columns: 14px 96px minmax(0, 1fr) 56px; } .cs-row-tool { display: none; } }
+@media (max-width: 599px) {
+  .cs-row {
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+    grid-template-areas: "icon title time" "icon state time";
+    align-content: center;
+    gap: 2px 8px;
+    padding: 6px 12px;
+  }
+  .cs-row-icon { grid-area: icon; color: var(--sc); }
+  .cs-row-title { grid-area: title; }
+  .cs-row-state { grid-area: state; }
+  .cs-row-time { grid-area: time; }
+  .cs-row-tool { display: none; }
+}

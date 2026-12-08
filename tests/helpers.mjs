@@ -12,6 +12,12 @@ import { fileURLToPath } from 'node:url';
 
 export const script = fileURLToPath(new URL('../hud.mjs', import.meta.url));
 export const pause = ms => new Promise(r => setTimeout(r, ms));
+/**
+ * Node flags every spawned HUD gets: on Node 22.12 and earlier, `node:sqlite` (the OpenCode source) needs
+ * --experimental-sqlite. Later versions load it without a flag, and the warning it prints is silenced either way.
+ */
+export const NODE_FLAGS = ['--experimental-sqlite', '--disable-warning=ExperimentalWarning']
+  .filter(flag => process.allowedNodeEnvironmentFlags.has(flag.split('=')[0]));
 
 /** A port the OS says is free right now. */
 export async function freePort() {
@@ -25,7 +31,7 @@ export async function freePort() {
 /**
  * Starts `hud.mjs` (or `hud.mjs --demo`, or `--demo=dense` with demo: 'dense') over a new temp folder `dir`:
  * `dir/claude` is CLAUDE_CONFIG_DIR (with `sessions/` and `projects/`), `dir/codex` is CODEX_HOME, `dir/extra-codex`
- * is HUD_CODEX_DIRS, and `dir` is HOME. `env` (an object, or a function of `dir` that returns one) overrides any of it. With `start: false` nothing runs until
+ * is HUD_CODEX_DIRS, `dir/.local/share/opencode/opencode.db` is the OpenCode database (absent unless a test writes it), and `dir` is HOME. `env` (an object, or a function of `dir` that returns one) overrides any of it. With `start: false` nothing runs until
  * `restart()`, so a test can write files the HUD must find at its start.
  *
  * `launch()` starts the child without waiting for readiness. `restart()` waits for health. `spawnCli(args, options)`
@@ -43,10 +49,10 @@ export async function startHud({ demo = false, env = {}, start = true } = {}) {
   const childEnv = { ...process.env,
     HOME: dir, USERPROFILE: dir, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, HUD_CODEX_DIRS: extraCodex,
     HUD_CLAUDE_DIRS: '', HUD_NO_AUTOINSTALL: '1', HUD_PORT: String(port), HUD_LAN: '0', HUD_BEDROCK_REGION: '',
-    HUD_RECORD: '', HUD_PUSH_URL: '', HUD_ACCEPT_USAGE: '0', ...(typeof env === 'function' ? env(dir) : env) };
+    HUD_RECORD: '', HUD_PUSH_URL: '', HUD_ACCEPT_USAGE: '0', XDG_DATA_HOME: '', HUD_OPENCODE_DBS: '', HUD_OPENCODE_DISABLED: '', ...(typeof env === 'function' ? env(dir) : env) };
   let child = null, errors = '';
 
-  const spawnCli = (cliArgs, options) => spawn(process.execPath, cliArgs, { windowsHide: true, ...options, env: childEnv });
+  const spawnCli = (cliArgs, options) => spawn(process.execPath, [...NODE_FLAGS, ...cliArgs], { windowsHide: true, ...options, env: childEnv });
   const launch = () => {
     assert.ok(!child || child.exitCode !== null || child.signalCode !== null, 'stop the previous HUD before launch');
     child = spawnCli(args, { stdio: ['ignore', 'pipe', 'pipe'] });

@@ -630,11 +630,11 @@ const scenarios = {
         window.harness.useSnapshot(window.harness.fixtures.snapshots.dense);
         window.harness.setEffects(true);
       });
-      await mountAndWait();
-      const started = performance.now();
       const stills = [];
+      // Capture each delay on a fresh opening so a slow screenshot cannot delay the next sample.
       for (const ms of [450, 900, 1350, 1800]) {
-        await pause(Math.max(0, started + ms - performance.now()));
+        await mountAndWait();
+        await pause(ms);
         if (await openingActive()) stills.push(await shot(`opening-after-first-frame-${ms}ms.png`));
       }
       evidence.opening.stills = stills;

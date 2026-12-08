@@ -12,8 +12,8 @@
 // Provider text (titles, tool summaries, branches, folders, subagent descriptions) is written with textContent only and
 // never into an attribute. The reused card components set `data-tip` tooltips from that text; `scrub()` removes them.
 import { createDisplayEffects } from '../components/animation.mjs';
-import { h, setAttr, setData, show, txt } from '../components/dom.mjs';
-import { ctxLevel, fmtAge, fmtClock, fmtDur, fmtPct, fmtTok, plural, provName, shortModel } from '../components/format.mjs';
+import { h, s, setAttr, setData, show, txt } from '../components/dom.mjs';
+import { agentName, ctxLevel, fmtAge, fmtClock, fmtDur, fmtPct, fmtTok, plural, provName, shortModel } from '../components/format.mjs';
 import { createLifetime } from '../components/lifetime.mjs';
 import { createSessionComponents, viewStatus } from '../components/sessions.mjs';
 import { icon, statusTag } from '../components/status.mjs';
@@ -122,21 +122,29 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
   const fTurn = fact('turn', 'Turn'), fStarted = fact('started', 'Started'), fLast = fact('last', 'Last activity'), fEnded = fact('ended', 'Ended');
   const fTools = fact('tools', 'Tools'), fType = fact('type', 'Type');
   const fBranch = fact('branch', 'Branch', { wide: true }), fFolder = fact('folder', 'Folder', { wide: true });
-  const copyButton = h('button', { class: 'insp-copy', type: 'button', on: { click: () => copy() } }, h('span', { text: 'Copy' }));
-  fFolder.el.append(copyButton);
+  // A compact icon button on the folder value's line: 32 px drawn, 44 px to hit. The copy glyph follows DESIGN §5 (24 grid, 1.5 px stroke).
+  const copyIcon = () => s('svg', { class: 'ic', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
+    s('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }), s('path', { d: 'M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3' }));
+  const copyButton = h('button', { class: 'insp-copy', type: 'button', 'aria-label': 'Copy folder path', on: { click: () => copy() } }, copyIcon());
+  fFolder.dd.append(copyButton);
   let folderPath = '';
   function copy() {
-    const done = text => { txt(copyButton.firstElementChild, text); clearTimeout(copyTimer); copyTimer = delay(() => txt(copyButton.firstElementChild, 'Copy'), 1500); };
+    // Feedback without words on the button: the glyph becomes a check and the label says what happened, for 1.5 s.
+    const done = (label, glyph) => {
+      setAttr(copyButton, 'aria-label', label); setAttr(copyButton, 'data-state', glyph); copyButton.replaceChildren(glyph === 'copied' ? icon('check') : copyIcon());
+      clearTimeout(copyTimer);
+      copyTimer = delay(() => { setAttr(copyButton, 'aria-label', 'Copy folder path'); setAttr(copyButton, 'data-state', null); copyButton.replaceChildren(copyIcon()); }, 1500);
+    };
     const select = () => {      // fall back to selecting the text so Ctrl+C works
       const range = copyButton.ownerDocument.createRange();
       range.selectNodeContents(fFolder.value);
       const sel = copyButton.ownerDocument.defaultView.getSelection();
       sel.removeAllRanges(); sel.addRange(range);
-      done('Press Ctrl+C');
+      done('Folder path selected, press Ctrl+C', 'selected');
     };
     const write = globalThis.navigator?.clipboard?.writeText;
     if (!write || !folderPath) { select(); return; }
-    write.call(navigator.clipboard, folderPath).then(() => done('Copied'), select);
+    write.call(navigator.clipboard, folderPath).then(() => done('Copied folder path', 'copied'), select);
   }
   const factList = h('dl', { class: 'insp-fact-list' }, fCtx.el, fTok.el, fCache.el, fType.el, fTurn.el, fStarted.el, fLast.el, fEnded.el, fTools.el, fBranch.el, fFolder.el);
   const facts = h('div', { class: 'insp-facts', 'data-part': 'facts' }, ...(meters ? [meters] : []), factList);
@@ -249,8 +257,7 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
 
     status.set(state);
     show(prov, true); prov.dataset.p = item.provider || 'unknown'; txt(prov, provName(item.provider));
-    const codex = (sub ? session.agent : item.agent) === 'codex';
-    const chipText = [sub ? null : (codex ? 'Codex' : 'Claude Code'), shortModel(item.model || item.modelRaw) || (sub ? null : 'model unknown'), sub ? null : item.effort].filter(Boolean).join(' · ');
+    const chipText = [sub ? null : agentName(item.agent), shortModel(item.model || item.modelRaw) || (sub ? null : 'model unknown'), sub ? null : item.effort].filter(Boolean).join(' · ');
     txt(model, chipText); show(model, !!chipText);
     txt(title, name);
     drawMeta(parentName, sub ? { sessionId: session.id, agentId: null } : null);
@@ -322,7 +329,7 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
     const running = subs.filter(a => a.state === 'running').length;
     txt(subHead, 'Subagents' + (subs.length ? ' · ' + (running ? running + ' running' : 'all done') : ''));
     show(subsBox, subs.length > 0);
-    if (subKit) { subKit.update(subs, item.id, null); scrub(subKit.el); enableRows(); }
+    if (subKit) { subKit.update(subs, item.id, null, { runningFirst: true }); scrub(subKit.el); enableRows(); }
     else drawLite(subs);
   }
 

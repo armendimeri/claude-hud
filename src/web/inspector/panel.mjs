@@ -49,6 +49,7 @@ export function mountInspector(host, options) {
   let closed = false, renderQueued = false;
   let opener = doc.activeElement && doc.activeElement !== doc.body && !host.contains(doc.activeElement) ? doc.activeElement : null;
   let lastSignature = null;
+  let lastLive = false;
 
   // ---- skeleton ---------------------------------------------------------------------------------------------------
   const summary = createOverview({ components, lifetime, now: () => store.getServerTime?.() ?? 0, onSelect: selectFromOverview });
@@ -274,7 +275,10 @@ export function mountInspector(host, options) {
   let composer = null, noticeKey = null, deliveriesEl = h('ul', { class: 'insp-deliveries', 'aria-label': 'Delivery status' }), noticesEl = h('div', { class: 'insp-notices', role: 'status' }), reasonEl = h('p', { class: 'insp-note insp-reason' });
   interaction.append(noticesEl, reasonEl, deliveriesEl);
 
-  const pendingFor = (kind, requestId) => controller.deliveries().some(d => (d.status === 'pending' || d.status === 'delivery-unknown') && d.kind === kind && d.requestId === requestId);
+  const actionsLive = () => live() && !controller.caps().refreshing;
+  const pendingFor = (kind, requestId) => controller.deliveries().some(d =>
+    (d.status === 'pending' || d.status === 'delivery-unknown') &&
+    (!d.kind || (requestId ? d.requestId === requestId : d.kind === kind && d.requestId === null)));
   function command(caps, kind, requestId, payload) {
     return { actionId: uuid(), epoch: caps.epoch, revision: caps.revision, actionWindow: caps.actionWindow, kind,
       turnId: caps.activeTurnId ?? null, requestId, payload };
@@ -322,7 +326,7 @@ export function mountInspector(host, options) {
     function update() {
       const answers = read();
       const complete = sets.every(s => questionComplete(s.q, answers[s.q.id]));
-      const writable = live() && !sending && !pendingFor('answer', request.id);
+      const writable = actionsLive() && !sending && !pendingFor('answer', request.id);
       send.disabled = !complete || !writable;
       for (const s of sets) { s.el.disabled = !live(); }
       send.title = !live() ? 'Live actions paused while reconnecting' : !complete ? 'Choose an answer first' : '';
@@ -346,7 +350,7 @@ export function mountInspector(host, options) {
       h('p', { class: 'insp-req-text', text: request.operation }), h('p', { class: 'insp-note', text: request.scope }),
       h('div', { class: 'insp-actions' }, buttons));
     function update() {
-      const writable = live() && !b.busy && !decisions.some(d => pendingFor(d, request.id));
+      const writable = actionsLive() && !b.busy && !decisions.some(d => pendingFor(d, request.id));
       for (const btn of buttons) btn.disabled = !writable;
     }
     update();
@@ -378,7 +382,7 @@ export function mountInspector(host, options) {
     });
     send.addEventListener('click', submit);
     function update() {
-      area.disabled = !writable0 || !live();
+      area.disabled = !writable0 || !actionsLive();
       send.disabled = area.disabled || sending || !area.value.trim() || pendingFor(kind, null);
     }
     update();
@@ -395,14 +399,14 @@ export function mountInspector(host, options) {
     if (noticeKey !== controller.key) { noticesEl.replaceChildren(); noticeKey = controller.key; }
     for (const n of controller.takeNotices()) noticesEl.append(h('p', { class: 'insp-note insp-warn', text: n.text }));
     const want = new Map();
-    if (caps && !client.readOnly) {
+    const writable = !!caps?.actionWindow && !client.readOnly && (caps.available || []).some(kind => kind !== 'history');
+    if (writable) {
       for (const request of caps.pending || []) {
         const k = JSON.stringify([request.turnId ?? null, request.id, request.kind, request]);
         want.set(k, () => request.kind === 'permission' ? permissionCard(caps, request) : questionCard(caps, request));
       }
       const writeKind = (caps.available || []).includes('prompt') ? 'prompt' : (caps.available || []).includes('steer') ? 'steer' : null;
-      const pendingOnly = (caps.pending || []).length > 0 && !writeKind;
-      if (!pendingOnly) want.set('composer:' + (writeKind || 'none') + ':' + (caps.activeTurnId ?? ''), () => composerCard(caps, writeKind));
+      if (writeKind) want.set('composer:' + writeKind + ':' + (caps.activeTurnId ?? ''), () => composerCard(caps, writeKind));
     }
     for (const [k, c] of cards) if (!want.has(k)) { c.el.remove(); cards.delete(k); if (c === composer) composer = null; }
     let created = null;
@@ -413,7 +417,6 @@ export function mountInspector(host, options) {
       if (!created && c.focusFirst && !k.startsWith('composer:')) created = c;
       interaction.insertBefore(c.el, reasonEl);
     }
-    const writable = !!caps && !client.readOnly && ((caps.available || []).some(a => a !== 'history') || (caps.pending || []).length);
     const reason = cs.status === 'loading' || cs.status === 'idle' ? 'Checking what this session accepts…'
       : cs.status === 'error' ? (cs.error?.message || 'Follow-up unavailable')
       : !writable ? reasonText(caps?.reason) : !live() ? REASONS_PAUSED : '';
@@ -421,7 +424,10 @@ export function mountInspector(host, options) {
     // Delivery records for this entity only.
     deliveriesEl.replaceChildren(...controller.deliveries().map(d => h('li', { class: 'insp-delivery', 'data-status': d.status, 'data-action': d.actionId },
       h('span', { class: 'label', text: d.label }), h('span', { text: d.message }),
-      d.status === 'delivery-unknown' ? h('button', { class: 'insp-btn', type: 'button', on: { click: () => controller.check(d.actionId) } }, 'Check status') : null)));
+      ['pending', 'delivery-unknown'].includes(d.status) && !d.sending ? h('button', { class: 'insp-btn', type: 'button',
+        on: { click: () => controller.check(d.actionId) } }, 'Check status') : null,
+      d.status === 'delivery-unknown' && client.forgetReceipt ? h('button', { class: 'insp-btn', type: 'button',
+        on: { click: () => controller.dismiss(d.actionId) } }, 'Dismiss') : null)));
     if (created && innerFocus()) created.focusFirst();
     const kinds = [...cards.values()].map(c => c.el.dataset.kind);
     setFooterAlert(kinds.includes('question') ? 'question' : kinds.includes('permission') ? 'permission' : null);
@@ -485,7 +491,13 @@ export function mountInspector(host, options) {
   const unsubscribeStore = store.subscribe?.(() => {
     if (closed) return;
     const next = signature();
-    if (next !== lastSignature) { lastSignature = next; controller.refresh(); }
+    if (next !== lastSignature) {
+      const connected = live();
+      const revalidate = connected && !lastLive;
+      lastLive = connected;
+      lastSignature = next;
+      controller.refresh({ revalidate });
+    }
     schedule();
   });
   lifetime.onClose(() => unsubscribeStore?.());
@@ -548,6 +560,7 @@ export function mountInspector(host, options) {
   syncVisibility();
   controller.select(selection);
   lastSignature = signature();
+  lastLive = live();
   render();
   summary.title.focus({ preventScroll: true });
   lifetime.repeat(() => summary.tick(), 1000);

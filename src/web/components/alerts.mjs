@@ -7,39 +7,55 @@ export function createAlertComponents({ motion, timing, effects }) {
   const { reconcile } = effects;
 
   function banners(api = {}, summary = null) {
-    const list = h('div', { style: 'display:contents' });
-    const more = h('button', { class: 'ban-more label', type: 'button', hidden: true });
+    const list = h('div', { class: 'ban-list' });
+    const more = h('button', { class: 'ban-more label', type: 'button', 'aria-expanded': 'false', hidden: true });
     const warnings = h('div', { class: 'warnings', role: 'group', 'aria-label': 'Warnings', hidden: true });
-    const el = h('div', { class: 'banners', role: 'region', 'aria-label': 'HUD alerts', 'aria-live': 'polite', hidden: true }, list, more, warnings, summary);
+    const announcement = h('span', { class: 'sr', role: 'status' });
+    const el = h('div', { class: 'banners', role: 'region', 'aria-label': 'HUD alerts', hidden: true }, announcement, list, more, warnings, summary);
     const rows = new Map(), dismissed = new Set();
     const warningRows = new Map(), dismissedWarnings = new Set();
-    let expanded = false, last = [], latestWarnings = [], hasWaiting = false;
-    const visibility = () => show(el, hasWaiting || !warnings.hidden || (summary && !summary.hidden));
-    more.addEventListener('click', e => { e.stopPropagation(); expanded = !expanded; updateWaiting(last); });
+    let expanded = false, last = [], latestWarnings = [], waitingCount = 0, warningCount = 0;
+    const visibility = () => {
+      show(el, waitingCount > 0 || warningCount > 0 || (summary && !summary.hidden));
+      const waiting = waitingCount ? `${waitingCount} ${waitingCount === 1 ? 'session needs' : 'sessions need'} you.` : '';
+      const warning = warningCount ? `${warningCount} ${warningCount === 1 ? 'warning' : 'warnings'}.` : '';
+      txt(announcement, [waiting, warning].filter(Boolean).join(' '));
+    };
+    more.addEventListener('click', () => { expanded = !expanded; updateWaiting(last); });
     function row(x) {
       const rl = h('span', { class: 'ban-rl' }), rs = h('span', { class: 'ban-rs' });   // the reason, and its short form for narrow screens
       const p = h('span', { class: 'ban-p label' }), t = h('span', { class: 'ban-t trunc' }), r = h('span', { class: 'ban-r' }, rl, rs), tm = h('span', { class: 'ban-tm' });
-      const x1 = h('button', { class: 'ban-x', type: 'button', 'aria-label': 'Dismiss', 'data-tip': 'Dismiss until it asks again' }, icon('close'));
-      const e = h('div', { class: 'ban cutbox', role: 'button', tabindex: '0' }, h('span', { class: 'ban-w label' }, glyph('needs'), h('span', { text: 'Needs you' })), p, t, r, tm, x1);
       let cur = x;
-      x1.addEventListener('click', ev => { ev.stopPropagation(); dismissed.add(cur.id + ':' + cur.needsYou.since); updateWaiting(last); });
-      const go = () => api.jump?.(cur.id);
-      e.addEventListener('click', go);
-      e.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); go(); } });
-      return { el: e, set(y) { cur = y; txt(p, y.project || ''); setData(p, 'tip', y.project || null); p.dataset.tipIf = 'trunc'; txt(t, y.title || y.name || 'Untitled session'); t.dataset.tip = y.title || y.name || ''; t.dataset.tipIf = 'trunc'; txt(rl, y.needsYou.reason); txt(rs, shortReason(y.needsYou.reason)); since(tm, y.needsYou.since); setAttr(e, 'aria-label', `${y.project}: ${y.needsYou.reason}. Go to the session.`); } };
+      const open = h('button', { class: 'ban-open', type: 'button', on: { click: () => api.jump?.(cur.id) } },
+        h('span', { class: 'ban-w label' }, glyph('needs'), h('span', { text: 'Needs you' })), p, t, r, tm);
+      const dismiss = h('button', { class: 'ban-x', type: 'button', 'data-tip': 'Dismiss until it asks again' }, icon('close'));
+      const e = h('div', { class: 'ban cutbox' }, open, dismiss);
+      dismiss.addEventListener('click', () => { dismissed.add(cur.id + ':' + cur.needsYou.since); updateWaiting(last); });
+      return { el: e, set(y) {
+        cur = y;
+        const title = y.title || y.name || 'Untitled session';
+        txt(p, y.project || ''); setData(p, 'tip', y.project || null); p.dataset.tipIf = 'trunc';
+        txt(t, title); t.dataset.tip = title; t.dataset.tipIf = 'trunc';
+        txt(rl, y.needsYou.reason); txt(rs, shortReason(y.needsYou.reason)); since(tm, y.needsYou.since);
+        const name = [y.project, title].filter(Boolean).join(' · ');
+        setAttr(open, 'aria-label', `Needs you. ${name}. ${y.needsYou.reason}. Go to session.`);
+        setAttr(dismiss, 'aria-label', `Dismiss needs-you alert for ${name}`);
+      } };
     }
     function updateWaiting(sessions) {
       last = sessions;
       const waiting = sessions.filter(x => x.status === 'needs-you' && x.needsYou && !dismissed.has(x.id + ':' + x.needsYou.since)).sort((a, b) => a.needsYou.since - b.needsYou.since);
+      if (waiting.length < 2) expanded = false;
       const shown = expanded ? waiting : waiting.slice(0, 1);
       reconcile(list, rows, shown, x => x.id, row, (r, x) => r.set(x), !motion.rm);
-      hasWaiting = waiting.length > 0;
+      waitingCount = waiting.length;
       visibility();
       show(more, waiting.length > 1);
       txt(more, expanded ? 'Fewer' : `+${waiting.length - 1} more`);
+      setAttr(more, 'aria-expanded', String(expanded));
       setAttr(more, 'aria-label', expanded ? 'Show only the longest-waiting session' : `Show all ${waiting.length} waiting sessions`);
-      const first = list.firstElementChild;
-      if (first && more.parentElement !== first) first.querySelector('.ban-tm').before(more);
+      const first = rows.get(shown[0]?.id)?.el;
+      if (first && more.parentElement !== first) first.lastElementChild.before(more);
       if (!first && more.parentElement !== el) warnings.before(more);
     }
     function warningRow(alert) {
@@ -68,7 +84,8 @@ export function createAlertComponents({ motion, timing, effects }) {
       for (const id of dismissedWarnings) if (!ids.has(id)) dismissedWarnings.delete(id);
       const visible = alerts.filter(a => !dismissedWarnings.has(a.id));
       reconcile(warnings, warningRows, visible, a => a.id, warningRow, (row, a) => row.set(a));
-      show(warnings, visible.length > 0);
+      warningCount = visible.length;
+      show(warnings, warningCount > 0);
       visibility();
     }
     return { el, visibility, update(sessions, alerts = []) { updateWaiting(sessions); updateWarnings(alerts); } };

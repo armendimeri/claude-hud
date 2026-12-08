@@ -9,18 +9,18 @@ export const compareSessions = (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b
 
 export function publicSessions(sessions, now, projectFor, findSession) {
   return codexTree([...sessions]
-    .filter(s => (s.shown || s.agent === 'codex') && !endedLongAgo(s, now) && (s.inRegistry || s.tail || s.lastHookAt))
+    .filter(s => (s.shown || s.agent === 'codex' || s.agent === 'opencode') && !endedLongAgo(s, now) && (s.inRegistry || s.tail || s.lastHookAt))
     .map(s => sessionView(s, now, projectFor))
     .sort(compareSessions), findSession);
 }
 
 /** @returns {Omit<import('../contract/snapshot.mjs').HudSnapshot, 'feed'>} */
 export function projectSnapshot({
-  now, startedAt, demo = false, host, hooksInstalled, codex, sessions, projects, plans, board, alerts, account, externalUsage, push, tokensToday,
+  now, startedAt, demo = false, host, hooksInstalled, codex, opencode, sessions, projects, plans, board, alerts, account, externalUsage, push, tokensToday,
 }) {
   return {
     now, uptime: now - startedAt, demo, version: VERSION, host, hooksInstalled,
-    ...(codex !== undefined && { codex }), sessions, ...externalUsage, projects, plans, board, alerts, push, account,
+    ...(codex !== undefined && { codex }), ...(opencode !== undefined && { opencode }), sessions, ...externalUsage, projects, plans, board, alerts, push, account,
     totals: totalsFor(sessions, plans, tokensToday),
   };
 }

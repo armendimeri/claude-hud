@@ -301,5 +301,5 @@ test('inspector DOM scenarios pass in headless Edge', { skip: hasEdge ? false : 
   assert.ok(report.total >= 200, `ran ${report.total} checks`);
   // inspector-ux P3: the overview scenarios (attention strip, facts, 10-tick layout, subagent links, states, fold, fallback) all ran.
   const ran = new Set(report.results.map(r => r.scenario));
-  for (const name of ['overviewAttention', 'overviewFacts', 'overviewShift', 'overviewSubagents', 'overviewStates', 'overviewFold', 'overviewFallback']) assert.ok(ran.has(name), `scenario ${name} ran`);
+  for (const name of ['overviewAttention', 'overviewFacts', 'overviewShift', 'overviewSubagents', 'overviewStates', 'overviewFold', 'overviewFallback', 'overviewContext', 'overviewSubOrder']) assert.ok(ran.has(name), `scenario ${name} ran`);
 });

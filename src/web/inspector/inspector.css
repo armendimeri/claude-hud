@@ -97,11 +97,18 @@
 .insp-fact-v { white-space: nowrap; }
 .insp-fact[data-wide=true] .insp-fact-v { white-space: normal; overflow-wrap: anywhere; }
 .insp-fact-n { font: 400 11px/16px var(--f-mono); color: var(--ink-2); white-space: nowrap; }
-.insp-fact[data-lvl=warn] .insp-fact-v, .insp-fact[data-lvl=hot] .insp-fact-v { color: var(--amber); }
-.insp-fact[data-part=folder] { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; }
-.insp-fact[data-part=folder] > dt, .insp-fact[data-part=folder] > dd { grid-column: 1; }
-.insp-copy { grid-column: 2; grid-row: 1 / span 2; display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; color: var(--ink-2); background: transparent; font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
-.insp-copy:hover { color: var(--ink); border-color: var(--arc-35); }
+.insp-fact[data-lvl=warn] .insp-fact-v { color: var(--amber); }
+/* H3, D2: context is red from 90 % in the inspector. The percentage stays the non-colour cue; the dashboard card keeps its amber. */
+.insp-fact[data-lvl=hot] .insp-fact-v, .insp-meters .m-ctx[data-lvl=hot] .mv { color: var(--alert); }
+.insp-meters .m-ctx[data-lvl=hot] .bar-f { background: var(--alert); }
+.insp-fact[data-part=folder] .insp-fact-d { flex-wrap: nowrap; align-items: center; justify-content: space-between; }
+.insp-fact[data-part=folder] .insp-fact-v { flex: 1; min-width: 0; }
+/* Folder Copy: 32 px drawn circle, 44 px hit area, on the value's line (negative margins keep the row at its own height). */
+.insp-copy { position: relative; flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -12px -6px -12px 0; padding: 0; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; }
+.insp-copy::before { content: ""; position: absolute; inset: 6px; border: 1px solid var(--line); border-radius: 50%; }
+.insp-copy:hover { color: var(--ink); }
+.insp-copy:hover::before { border-color: var(--arc-35); }
+.insp-copy[data-state=copied] { color: var(--ok); }
 
 .insp-activity { display: flex; align-items: center; gap: 12px; }
 .insp-activity .label { color: var(--ink-3); flex: none; }
@@ -159,7 +166,8 @@
 .insp-history-actions { flex: none; }
 .insp-log { position: relative; flex: 1 1 0; min-height: 0; margin: 0; padding: 0; list-style: none; overflow-y: auto; overflow-anchor: none; border: 1px solid var(--line); }
 .insp-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-.insp-row[data-kind=user] { border-left: 2px solid var(--arc); }
+.insp-row[data-kind=user] { background: var(--arc-06); }
+.insp-row[data-kind=user] .insp-who { color: var(--arc); }
 .insp-row[data-kind=tool] { color: var(--ink-2); font-family: var(--f-mono); font-size: 11px; line-height: 16px; }
 .insp-who { color: var(--ink-3); }
 .insp-text { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }

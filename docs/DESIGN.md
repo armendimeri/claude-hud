@@ -1,9 +1,8 @@
 # Claude HUD design system
 
-The permanent design reference for the page at `/` and the component gallery at `/design`. Both are built from the
-same CSS and components inside `hud.mjs` (`HUD_CSS`, `hudClient()`), so `/design` is the source of truth for how
-each component looks in each state. If this file and `/design` disagree, `/design` shows what was built: fix this
-file.
+The design reference for the HUD at `/`, the digital cockpit at `/?view=cockpit` and the gallery at `/design`.
+They share the foundation tokens in `src/web/styles/foundation.css` and components in `src/web/components`.
+The gallery shows the shared components in representative states. Open the cockpit route to review the map and its list.
 
 The HUD also displays Codex sessions. Cards identify the agent, and network details retain the agent and model in
 accessible labels even when dense layouts shorten visible text. Provider badges are A (Anthropic), B (Bedrock),
@@ -49,7 +48,7 @@ Each colour has one job. Status is never shown by colour alone: there is always 
 | `--agent` | `#b28cff` | Subagents |
 | `--ink` | `#d6f3ff` | Text |
 | `--ink-2` | `--ink` at 68% | Secondary text |
-| `--ink-3` | `--ink` at 42% | Labels only, never body text |
+| `--ink-3` | `--ink` at 57% | Muted labels and metadata |
 
 Contrast is measured, not guessed. The measured ratios are in §9.
 
@@ -140,8 +139,8 @@ As built. Each entry says what the component shows, its states, and which motion
 - **States:**
   - **Live.**
   - **Empty:** "No active sessions · systems nominal" and an idle reactor.
-  - **Reconnecting:** an amber blinking light, and a thin bar under the top bar with "last update 12s ago" and
-    "Retry now". The last state stays, dimmed to 50% and desaturated.
+  - **Reconnecting:** an amber light and an in-flow notice with the age of the last update and "Retry now".
+    The last known state stays readable.
   - **Down:** 10 s after the stream was lost. The light turns red and the bar says "HUD server not answering".
   - **An error in one panel:** shown in that panel only, with its message and Retry.
 
@@ -160,12 +159,13 @@ its place. Where supported, the page requests a screen wake lock again when it b
 - **Stream light:** Live (cyan, steady), Reconnecting (amber, blinking 1 s), Down (red), Connecting.
 - **Toggles:** EFFECTS, voice, sound and notifications. Each is a 32 px round icon button with a label and a
   tooltip; pressed shows a filled cyan ring.
+- **Cockpit:** the labeled entry stays visible on phones. The display and notification controls move to the second row.
 
 ### Needs-you banner
 
 - Sits in the page flow under the top bar, never over the panels.
-- **One row:** the NEEDS YOU glyph and word, project, title, reason, time waiting, and a dismiss control (until that
-  session asks again). A click goes to the session.
+- **One row:** the NEEDS YOU glyph and word, project, title, reason and time waiting form the session button.
+  The dismiss button hides the alert until that session asks again.
 - **Several waiting:** the oldest shows, and a "+n more" pill expands the list.
 - **Motion:** it slides down in 320 ms on arrival, and the red left edge breathes on a 1.6 s cycle (layer 3).
 - **Narrow:** under 900 px the title is dropped. Under 600 px the reason is shortened ("Allow Bash", "Question").
@@ -226,9 +226,24 @@ Shown only when there are rows. Each row: the provider badge, the app or model, 
 
 ### Cockpit
 
+The cockpit uses a cyan holographic scene with project platforms, parent and child links, and
+screen-space labels. Waiting sessions keep their request icon and status word. The scene opens
+with a skippable sequence of at most 2.5 seconds. Reduced motion and EFFECTS off skip the opening.
+The HTML session list, inspector, and exit control also work when the scene is unavailable.
+
+The phone toolbar keeps project scope, connection status and counts visible. Plans, Vitals, Effects and Discreet
+have distinct icons and text labels. Session titles lead each list row, with status beneath and elapsed time at the
+right. The inspector opens as a sheet above the list. Exiting while discreet opens a modal confirmation that keeps
+keyboard focus inside and initially focuses **Stay discreet**.
+
 With Effects on, ambient motion targets 24 frames per second while the cockpit is visible.
 The opening and camera movement use the display's animation frames. Live changes can redraw
 immediately, and rendering pauses while the tab is hidden.
+
+The **THIS PC** hub shows Claude account gauges. Click the hub to open its vitals card.
+Close it with the Close button or Escape. The Vitals button focuses the hub in 3D and opens
+the existing drawer in list-only layouts. Discreet display masks names and hides conversation
+and external source details.
 
 ### Usage (token history)
 
@@ -340,8 +355,9 @@ the last 30 local days of tokens for Claude Code and Codex, read on demand from 
   - context %;
   - "+n" running subagents.
 - **Needs you:** a red tint and a breathing left edge.
-- **Narrow:** under 720 px the model column and the needs-you timer drop (the banner and the card keep it). Under
-  480 px only status, title, tokens and context remain.
+- **Narrow:** at panel widths of 720 px and below, the model column and the needs-you timer move out of the row.
+  The banner and the full card show the timer. At 560 px and below, the title and its controls take the first line.
+  Status, tokens and context sit below.
 
 ### More below
 
@@ -472,10 +488,10 @@ Measured on the final P2 build (round 3) with Playwright driving headless Edge 1
 
 - **Overflow:** no page-level horizontal overflow on any page (demo, 24-session demo, `/design`, live) at 1440×900,
   1024×768 or 390×844. Every truncation has a tooltip, or (network node labels) a hover card.
-- **Contrast**, against the real pixels behind each text style: every body and secondary text style is at least
-  4.5:1. The only style below is the `--ink-3` label, at 3.69:1 (worst pixel 3.65), which §2 allows for labels only.
-  Interactive text and controls use `--ink-2` (about 7.4–7.7:1). Dimming a whole element with `opacity` takes its text
-  down with it: an ended node dims its shape, not its provider letter.
+- **Contrast**, on that build: body and secondary text measured at least 4.5:1 against the rendered pixels behind
+  them, and the previous 42% `--ink-3` token reached a low of 3.65:1. The current 57% token raises contrast for muted
+  labels. Keep stale data and labels readable during reconnects. An ended node dims its shape while its provider
+  letter stays legible.
 - **Idle CPU**, live page at 1440×900, 30 s with no input:
 
   | Effects | Renderer main thread | Whole browser (one core) | Whole machine (32 threads) |

@@ -1,6 +1,6 @@
 import { setMaxListeners } from 'node:events';
 import { readJsonBody } from '../http/security.mjs';
-import { createHistoryReader, createHistoryService, HistoryError } from '../sources/history/index.mjs';
+import { createHistoryReader, createHistoryService, createOpenCodeHistory, historyAvailable, HistoryError, LIMITS } from '../sources/history/index.mjs';
 import { createAccess, localRequestProblem, OperatorAccessError } from './access.mjs';
 import { createDemoResolver, createLiveResolver, validSelection } from './resolver.mjs';
 
@@ -26,6 +26,7 @@ const PAIR_BODY_MAX = 1024;
 const ACTION_BODY_MAX = 16 << 10;
 const MAX_INFLIGHT = 16;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const WRITE_KINDS = new Set(['prompt', 'steer', 'answer', 'allow-once', 'deny']);
 
 const ERRORS = {
   forbidden: [403, 'This request is not allowed. Private HUD routes answer only same-origin requests on this PC.'],
@@ -76,18 +77,20 @@ export const encodeKey = ({ sessionId, agentId }) => Buffer.from(JSON.stringify(
  * @param {'live'|'demo'} options.kind
  * @param {() => object} options.readSnapshot          the public snapshot (authorization set)
  * @param {(id: string) => object|undefined} [options.findSession]   live engine registry
- * @param {{claude: string[], codex: string[]}} [options.roots]     configured transcript/rollout roots
+ * @param {{claude: string[], codex: string[], opencode?: string[]}} [options.roots]  configured transcript/rollout roots and OpenCode databases
  * @param {Function} [options.summarizeTool]            the redacted tool summarizer
  * @param {string} options.operatorDir                 per-user private pairing folder
  * @param {typeof import('node:fs/promises').open} [options.open]  injectable opener (tests count opens and closes)
  * @param {(target: object) => object|null} [options.resolveAdapter]  provider adapter lookup; none means observed-only
+ * @param {(target: object) => string|number|null} [options.resolveConnection]  trusted connection generation, if owned
+ * @param {() => Promise<void>} [options.closeProviders]
  * @param {(deps: {clock: () => number, epoch: string, resolveAdapter: Function}) => object} [options.createDispatcher]
  * @param {() => number} [options.clock]
  * @param {(dir: string) => Promise<string|null>} [options.verifyAcl]
  */
 export function createOperatorService({
-  kind = 'live', readSnapshot, findSession, roots = { claude: [], codex: [] }, summarizeTool, operatorDir, open,
-  resolveAdapter = () => null, createDispatcher = null, clock = Date.now, verifyAcl,
+  kind = 'live', readSnapshot, findSession, roots = { claude: [], codex: [], opencode: [] }, summarizeTool, operatorDir, open,
+  resolveAdapter = () => null, resolveConnection = () => null, closeProviders, createDispatcher = null, clock = Date.now, verifyAcl,
 }) {
   const access = createAccess({ dir: operatorDir, clock, verifyAcl });
   const epoch = access.instance;
@@ -98,14 +101,15 @@ export function createOperatorService({
   const resolver = demo ? createDemoResolver({ readSnapshot }) : createLiveResolver({
     findSession, readSnapshot, claudeProjects: roots.claude,
   });
-  let reader = null, history = null, dispatcher = null, closing = null, lastPort = null;
+  let reader = null, opencodeReader = null, history = null, dispatcher = null, closing = null, lastPort = null;
 
   function historyService() {
     // The reader's random cursor key and instance live as long as this runtime: a restart makes old cursors stale.
     reader ??= createHistoryReader({ summarizeTool });
+    opencodeReader ??= createOpenCodeHistory({ summarizeTool, limits: LIMITS });
     return history ??= createHistoryService({
       resolve: async selection => resolver.resolve(selection)?.record ?? null,
-      readHistory: reader.readHistory, roots, open,
+      readHistory: reader.readHistory, readOpenCode: opencodeReader.readHistory, roots, open,
     });
   }
 
@@ -145,20 +149,21 @@ export function createOperatorService({
     return { entries, before: null, after: tag, gap: null };
   }
 
-  function capabilitiesFor(adapterCaps) {
-    const base = { epoch, revision: 'observed', actionWindow: null, available: ['history'], activeTurnId: null, pending: [], reason: 'observed_only' };
-    if (!adapterCaps) return base;
-    const available = Array.isArray(adapterCaps.available) ? adapterCaps.available.filter(x => typeof x === 'string') : [];
-    // Without a registered dispatcher no write can be accepted, so only history stays available.
-    const writes = dispatcher ? available.filter(x => x !== 'history') : [];
+  function capabilitiesFor(target, adapterCaps, hasHistory) {
+    const actionWindow = adapterCaps ? getDispatcher()?.issueActionWindow(target, adapterCaps) ?? null : null;
+    const writes = actionWindow && Array.isArray(adapterCaps.available)
+      ? [...new Set(adapterCaps.available.filter(kind => WRITE_KINDS.has(kind)))] : [];
+    const pending = writes.length && Array.isArray(adapterCaps.pending) ? adapterCaps.pending.filter(request =>
+      request?.kind === 'question' ? writes.includes('answer')
+        : request?.kind === 'permission' && (writes.includes('allow-once') || writes.includes('deny'))) : [];
     return {
       epoch,
-      revision: typeof adapterCaps.revision === 'string' ? adapterCaps.revision : 'observed',
-      actionWindow: writes.length && typeof adapterCaps.actionWindow === 'string' ? adapterCaps.actionWindow : null,
-      available: ['history', ...writes],
-      activeTurnId: typeof adapterCaps.activeTurnId === 'string' ? adapterCaps.activeTurnId : null,
-      pending: writes.length && Array.isArray(adapterCaps.pending) ? adapterCaps.pending : [],
-      reason: writes.length ? (adapterCaps.reason ?? null) : (adapterCaps.reason || 'observed_only'),
+      revision: typeof adapterCaps?.revision === 'string' ? adapterCaps.revision : 'observed',
+      actionWindow: writes.length ? actionWindow : null,
+      available: [...(hasHistory ? ['history'] : []), ...writes],
+      activeTurnId: writes.length && typeof adapterCaps.activeTurnId === 'string' ? adapterCaps.activeTurnId : null,
+      pending,
+      reason: writes.length ? null : adapterCaps?.reason || 'observed_only',
     };
   }
 
@@ -261,28 +266,32 @@ export function createOperatorService({
 
     const resolved = resolver.resolve(selection);
     if (!resolved) throw new HistoryError('unavailable', 'unknown selection');
-    const adapter = demo ? null : resolveAdapter(resolved.target);
+    const actionTarget = demo ? resolved.target : {
+      ...resolved.target, connectionGeneration: resolveConnection(resolved.target) ?? null,
+    };
 
     if (kindOfRoute === 'capabilities') {
-      if (!demo) getDispatcher();
+      const hasHistory = demo || await historyAvailable(resolved.record, roots[resolved.record.provider]);
+      signal.throwIfAborted();
+      const adapter = demo ? null : resolveAdapter(actionTarget);
       let adapterCaps = null;
       if (adapter) {
-        try { adapterCaps = await adapter.capabilities(resolved.target); }
+        try { adapterCaps = await adapter.capabilities(actionTarget); }
         catch { throw new RouteError('provider_unavailable'); }
       }
       signal.throwIfAborted();
-      return send(res, 200, capabilitiesFor(adapterCaps));
+      return send(res, 200, capabilitiesFor(actionTarget, adapterCaps, hasHistory));
     }
 
     const active = demo ? null : getDispatcher();
     if (write) {
-      if (!active) throw new RouteError('actions_unavailable');
-      return send(res, 200, await active.submit(resolved.target, command));
+      if (!active || actionTarget.connectionGeneration === null) throw new RouteError('actions_unavailable');
+      return send(res, 200, await active.submit(actionTarget, command));
     }
     if (!UUID.test(actionId)) throw new RouteError('bad_request', 'action id');
     if (!active) throw new RouteError('actions_unavailable');
-    const receipt = await active.receipt(resolved.target, actionId);
-    if (!receipt) throw new RouteError('unknown_action');
+    const receipt = await active.receipt(actionTarget, actionId);
+    if (!receipt) throw new RouteError(actionTarget.connectionGeneration === null ? 'actions_unavailable' : 'unknown_action');
     return send(res, 200, receipt);
   }
 
@@ -327,7 +336,8 @@ export function createOperatorService({
       await Promise.allSettled([...inflight]);
       await access.close(lastPort);
       try { await dispatcher?.close?.(); } catch {}
-      reader = null; history = null; dispatcher = null;
+      await closeProviders?.();
+      reader = null; opencodeReader = null; history = null; dispatcher = null;
     })();
   }
 

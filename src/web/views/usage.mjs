@@ -1,5 +1,5 @@
 import { h, s, setAttr, show, txt } from '../components/dom.mjs';
-import { fmtClock, fmtInt, fmtTok, provName, shortModel } from '../components/format.mjs';
+import { agentName, fmtClock, fmtInt, fmtTok, provName, shortModel } from '../components/format.mjs';
 import { createLifetime } from '../components/lifetime.mjs';
 import { provBadge } from '../components/status.mjs';
 import { headline } from '../data/selectors.mjs';
@@ -68,10 +68,6 @@ export function shapeUsage(data) {
 }
 
 export const usage = {
-  key: 'usage',
-  outlet: 'page',
-  stylesheet: new URL('../styles/usage.css', import.meta.url).href,
-
   mount(element, { actions }) {
     const lifetime = createLifetime();
     const uid = 'usage' + (++seq);
@@ -212,10 +208,10 @@ export const usage = {
         h('button', { class: 'btn', type: 'button', text: 'Try again', on: { click: () => load() } })] : []));
       if (!data) { txt(period, ''); txt(stamp, ''); show(content, false); return; }
       txt(stamp, 'Updated ' + fmtClock(data.generatedAt));
-      txt(period, `${dayYear.format(asDate(data.cutoffDay))} to ${dayYear.format(asDate(data.today))} · ${data.days} local days · Claude Code and Codex`);
+      txt(period, `${dayYear.format(asDate(data.cutoffDay))} to ${dayYear.format(asDate(data.today))} · ${data.days} local days · Claude Code, Codex and OpenCode`);
       const missing = Object.entries(data.sources || {}).filter(([, src]) => src && src.readable === false);
       notes.replaceChildren(...missing.map(([name]) => h('li', {
-        text: `No data from ${name === 'codex' ? 'Codex' : name === 'claude' ? 'Claude Code' : name}: its folder could not be read, so it adds nothing here.` })));
+        text: `No data from ${agentName(name)}: its ${name === 'opencode' ? 'database' : 'folder'} could not be read, so it adds nothing here.` })));
       show(content, phase === 'ready');
       if (phase === 'ready') drawContent();
     }

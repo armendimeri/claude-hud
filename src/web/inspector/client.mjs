@@ -1,5 +1,7 @@
 // Private, same-origin inspector transport. The browser owns the HttpOnly cookie.
 const API = '/api/operator';
+const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RECEIPTS = 'hud.operator.receipts';
 const messages = {
   not_paired: 'Pair this browser to read the conversation.',
   pairing_expired: 'Pairing expired. Pair again to read the conversation.',
@@ -10,6 +12,11 @@ const messages = {
   unavailable: 'Conversation history is unavailable for this session.',
   provider_unavailable: 'The provider for this session is disconnected.',
   actions_unavailable: 'Sending from the HUD is unavailable for this session.',
+  stale_epoch: 'Check the native session before sending again.',
+  stale_window: 'Refresh the available actions.',
+  stale_request: 'This question or turn has closed.',
+  request_claimed: 'An action already reserved this request.',
+  action_id_conflict: 'This action ID has already been used.',
   transport: 'The HUD could not complete this request. Try again shortly.',
 };
 
@@ -26,10 +33,30 @@ function selectionPath({ sessionId, agentId = null }) {
   return `${API}/sessions/${key}`;
 }
 
-export function createOperatorClient({ fetch: request = globalThis.fetch } = {}) {
+export function createOperatorClient({ fetch: request = globalThis.fetch, storage } = {}) {
   let token = null;
   let paired = false;
   const bootstraps = new Map();
+
+  function receiptHandles() {
+    try {
+      const rows = JSON.parse((storage ?? globalThis.sessionStorage)?.getItem(RECEIPTS) ?? '[]');
+      return Array.isArray(rows) ? rows.filter(row => Array.isArray(row)
+        && typeof row[0] === 'string' && typeof row[1] === 'string' && ACTION_ID.test(row[1])).slice(-16) : [];
+    } catch { return []; }
+  }
+
+  function trackReceipt(path, id, keep) {
+    const rows = receiptHandles().filter(([owner, saved]) => owner !== path || saved !== id);
+    if (keep) rows.push([path, id]);
+    try { (storage ?? globalThis.sessionStorage)?.setItem(RECEIPTS, JSON.stringify(rows.slice(-16))); } catch {}
+  }
+
+  function observeReceipt(path, id, receipt) {
+    if (receipt?.actionId !== id) throw failure('transport');
+    if (['acknowledged', 'rejected'].includes(receipt.status)) trackReceipt(path, id, false);
+    return receipt;
+  }
 
   async function json(path, { signal, credential = '1', body } = {}) {
     const headers = { 'X-HUD-Operator': credential };
@@ -79,7 +106,6 @@ export function createOperatorClient({ fetch: request = globalThis.fetch } = {})
   }
 
   return {
-    readOnly: true,
     async pair(code, { signal } = {}) {
       token = null;
       await json(`${API}/pair`, { body: { code }, signal });
@@ -94,7 +120,33 @@ export function createOperatorClient({ fetch: request = globalThis.fetch } = {})
       return read(`${selectionPath(selection)}/history${query}`, signal);
     },
     capabilities: (selection, { signal } = {}) => read(`${selectionPath(selection)}/capabilities`, signal),
-    submit: async () => { throw failure('actions_unavailable'); },
-    receipt: async () => { throw failure('actions_unavailable'); },
+    async submit(selection, command, { signal } = {}) {
+      if (typeof command?.actionId !== 'string' || !ACTION_ID.test(command.actionId) || !command.actionWindow) {
+        throw failure('actions_unavailable');
+      }
+      const path = selectionPath(selection);
+      const credential = await bootstrap(signal);
+      signal?.throwIfAborted();
+      trackReceipt(path, command.actionId, true);
+      try {
+        const receipt = await json(`${path}/actions`, { signal, credential, body: command });
+        return observeReceipt(path, command.actionId, receipt);
+      } catch (error) {
+        if ((error.status >= 400 && error.status < 500) || error.code === 'actions_unavailable') trackReceipt(path, command.actionId, false);
+        if (token === credential && ['not_paired', 'forbidden'].includes(error.code)) token = null;
+        if (error.code === 'not_paired') throw failure('pairing_expired', error.status);
+        throw error;
+      }
+    },
+    async receipt(selection, id, { signal } = {}) {
+      if (typeof id !== 'string' || !ACTION_ID.test(id)) throw failure('bad_request');
+      const path = selectionPath(selection);
+      return observeReceipt(path, id, await read(`${path}/actions/${id}`, signal));
+    },
+    pendingReceipts(selection) {
+      const path = selectionPath(selection);
+      return receiptHandles().filter(([owner]) => owner === path).map(([, id]) => id);
+    },
+    forgetReceipt(selection, id) { trackReceipt(selectionPath(selection), id, false); },
   };
 }

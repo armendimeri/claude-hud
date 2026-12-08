@@ -38,8 +38,9 @@ export function mountDashboard(mount, { store, actions, motion, kiosk, effects, 
   const top = topBar({ now, motion, reactor, odo, audio, voice,
     openCockpit: kiosk ? null : opener => actions.openCockpit(opener) });
   const alerts = banners(api, away.el);
-  const conn = h('div', { class: 'conn', hidden: true, role: 'status' },
-    h('span', { class: 'label conn-w' }), h('span', { class: 'mono conn-m' }));
+  const connStatus = h('span', { class: 'conn-w', role: 'status' });
+  const connAge = h('span', { class: 'mono conn-m' });
+  const conn = h('div', { class: 'conn', hidden: true }, connStatus, connAge);
   const connRetry = h('button', { type: 'button', text: 'Retry now' });
   conn.append(connRetry);
   lifetime.listen(connRetry, 'click', store.reconnect);
@@ -61,9 +62,9 @@ export function mountDashboard(mount, { store, actions, motion, kiosk, effects, 
   const more = moreBelow(lifetime, motion, left, left,
     elements => elements.map(el => h('span', { text: el.getAttribute('aria-label') })));
   left.append(more.el);
-  const app = h('div', { class: 'app' }, top.el, alerts.el,
+  const app = h('div', { class: 'app' }, top.el, conn, alerts.el,
     h('main', { class: 'main' }, left, sessions.el, plans.el), feedPanel.el);
-  const layers = [backgroundLayer(), app, conn, h('div', { class: 'scanlines', 'aria-hidden': 'true' })];
+  const layers = [backgroundLayer(), app, h('div', { class: 'scanlines', 'aria-hidden': 'true' })];
   mount.append(...layers);
   lifetime.onClose(() => layers.forEach(el => el.remove()));
 
@@ -120,7 +121,10 @@ export function mountDashboard(mount, { store, actions, motion, kiosk, effects, 
     booted = true;
   }
   function tickConnectionAge() {
-    if (!conn.hidden) txt(conn.querySelector('.conn-m'), lastAt === null ? '' : 'last update ' + fmtAge(Date.now() - lastAt) + ' ago');
+    if (!conn.hidden) {
+      txt(connAge, lastAt === null ? '' : 'Last update ' + fmtAge(Date.now() - lastAt) + ' ago');
+      show(connAge, lastAt !== null);
+    }
   }
   function showConnection() {
     const { status, lastAt: receivedAt } = store.getConnection();
@@ -128,8 +132,8 @@ export function mountDashboard(mount, { store, actions, motion, kiosk, effects, 
     const bad = status === 'reconnecting' || status === 'down';
     show(conn, bad);
     setData(conn, 's', status);
-    app.classList.toggle('stale', bad);
-    txt(conn.querySelector('.conn-w'), status === 'down' ? 'HUD server not answering' : 'Connection lost · reconnecting');
+    const message = status === 'down' ? 'HUD server not answering' : 'Connection lost · reconnecting';
+    txt(connStatus, bad ? message + (receivedAt === null ? '' : ' · showing last known state') : '');
     lastAt = receivedAt;
     tickConnectionAge();
   }

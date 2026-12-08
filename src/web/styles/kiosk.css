@@ -1,6 +1,6 @@
 /* ---- kiosk ---- */
 .kiosk body { font-size: 18px; line-height: 26px; }
-.kiosk .top .tgl, .kiosk .p-sess .seg, .kiosk .tk-collapse { display: none; }
+.kiosk .top-tools, .kiosk .p-sess .seg, .kiosk .tk-collapse { display: none; }
 .kiosk .label { font-size: 14px; line-height: 19px; }
 .kiosk :is(.pt, .ps, .card-title, .plan-t, .ban-t, .ban-r) { font-size: 18px; line-height: 24px; }
 .kiosk .clock-t { font-size: 22px; }
@@ -10,9 +10,8 @@
 .kiosk .tk { font-size: 16px; }
 @media (min-width: 1440px) {
   html.kiosk { overflow: hidden; }
-  .kiosk .app { height: 100dvh; grid-template-rows: 64px auto minmax(0, 1fr) auto; }
+  .kiosk .app { height: 100dvh; grid-template-rows: 64px auto auto minmax(0, 1fr) auto; }
   .kiosk .top { height: 64px; }
-  .kiosk .conn { top: 64px; }
   .kiosk .banners { max-height: 28vh; overflow-y: auto; }
 }
 

@@ -56,7 +56,7 @@ const CATCH_UP_MS = 5000;
 const MAX_BACKOFF_MS = 60000;
 const blankHistory = () => ({ status: 'idle', rows: [], before: null, after: null, gap: null, error: null,
   older: 'idle', newer: 'idle', olderError: null, newerError: null, detached: false, earlierEvicted: false });
-const blankCaps = () => ({ status: 'idle', data: null, error: null });
+const blankCaps = () => ({ status: 'idle', data: null, error: null, refreshing: false });
 
 export function createInspectorController({ client, signal, onChange = () => {}, catchUpMs = 0 }) {
   let generation = 0;
@@ -215,14 +215,29 @@ export function createInspectorController({ client, signal, onChange = () => {},
   }
   function loadCapabilities() {
     if (!canRead()) return Promise.resolve();
+    if (inflight.caps) return inflight.caps;
     const { c } = ensure();
-    if (c.status !== 'ready') { c.status = 'loading'; c.error = null; changed(); }
+    if (c.status !== 'ready') { c.status = 'loading'; c.error = null; }
+    c.refreshing = true;
+    changed();
     const sel = selection;
     return guarded('caps', s => client.capabilities(sel, { signal: s }), data => {
       const previous = c.data;
       c.data = data; c.status = 'ready'; c.error = null;
       reconcileDrafts(sel, previous, data);
-    }, error => { c.status = 'error'; c.error = error; });
+      const records = deliveries.get(key) ?? [];
+      for (const id of client.pendingReceipts?.(sel) ?? []) {
+        if (records.some(record => record.actionId === id)) continue;
+        const record = { actionId: id, label: 'Message', status: 'delivery-unknown',
+          message: 'Delivery unknown. Check the native session before sending again.' };
+        records.push(record);
+        deliveries.set(key, records);
+        void api.check(id);
+      }
+    }, error => { c.status = 'error'; c.error = error; }).finally(() => {
+      c.refreshing = false;
+      changed();
+    });
   }
 
   /** A request that left the capabilities document closed elsewhere: drop its draft and say so once. */
@@ -313,7 +328,14 @@ export function createInspectorController({ client, signal, onChange = () => {},
     },
     loadOlder, loadNewer, loadCapabilities,
     /** Public signals changed for the open entity: refresh capabilities and catch up once. */
-    refresh() { if (canRead()) return Promise.all([loadCapabilities(), loadNewer()]).then(() => {}); return Promise.resolve(); },
+    refresh({ revalidate = false } = {}) {
+      if (!canRead()) return Promise.resolve();
+      const current = generation;
+      const capabilities = revalidate && inflight.caps
+        ? inflight.caps.then(() => { if (current === generation) return loadCapabilities(); })
+        : loadCapabilities();
+      return Promise.all([capabilities, loadNewer()]).then(() => {});
+    },
 
     getDraft: (turnId, requestId, kind) => drafts.get(draftKey(selection, turnId, requestId, kind)),
     setDraft(turnId, requestId, kind, value) {
@@ -331,7 +353,7 @@ export function createInspectorController({ client, signal, onChange = () => {},
       const list = deliveries.get(at) || [];
       deliveries.set(at, list);
       const record = { actionId: command.actionId, kind: command.kind, requestId: command.requestId, label: label || command.kind,
-        status: 'pending', message: 'Sending…' };
+        status: 'pending', message: 'Sending…', sending: true };
       list.push(record);
       const dk = draftKey(sel, command.turnId, command.requestId, command.kind);
       changed();
@@ -344,14 +366,15 @@ export function createInspectorController({ client, signal, onChange = () => {},
           record.status = 'rejected'; record.message = describeError(error).message;
           drafts.delete(dk);
           if (at === key) loadCapabilities();
-        } else if (typeof error?.code === 'string' && ['bad_request', 'unauthorized', 'forbidden', 'unavailable'].includes(error.code)) {
+        } else if ((error?.status >= 400 && error.status < 500) || ['actions_unavailable', 'bad_request', 'unauthorized', 'forbidden', 'unavailable'].includes(error?.code)) {
           record.status = 'rejected'; record.message = describeError(error).message;
+          if (at === key && !closed) requirePair(error);
         } else {
           // Transport failure: the provider may or may not have the action.
           record.status = 'delivery-unknown';
           record.message = 'Delivery unknown. Check the native session before sending again.';
         }
-      }
+      } finally { record.sending = false; }
       changed();
       return record;
     },
@@ -359,16 +382,26 @@ export function createInspectorController({ client, signal, onChange = () => {},
     async check(actionId) {
       const at = key, sel = selection;
       const record = (deliveries.get(at) || []).find(r => r.actionId === actionId);
-      if (!record) return null;
+      if (!record || record.sending || record.checking) return null;
+      record.checking = true;
       try {
-        applyReceipt(record, await client.receipt(sel, actionId, { signal }));
+        applyReceipt(record, await client.receipt(sel, actionId, { signal: controller.signal }));
       } catch (error) {
         if (isAbort(error)) return record;
+        if (at === key && !closed && requirePair(error)) { changed(); return record; }
         record.message = record.status === 'delivery-unknown'
           ? 'Still unknown. Check the native session before sending again.' : describeError(error).message;
-      }
+      } finally { record.checking = false; }
       changed();
       return record;
+    },
+    dismiss(actionId) {
+      const records = deliveries.get(key);
+      const index = records?.findIndex(record => record.actionId === actionId && record.status === 'delivery-unknown' && !record.checking);
+      if (!(index >= 0)) return;
+      records.splice(index, 1);
+      client.forgetReceipt?.(selection, actionId);
+      changed();
     },
 
     /**

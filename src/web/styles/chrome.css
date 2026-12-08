@@ -16,21 +16,24 @@
 .activity-base { stroke: var(--line); }
 .activity-path { fill: none; stroke: var(--arc); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .tc-n { font-size: 13px; line-height: 20px; color: var(--ink-2); overflow-wrap: anywhere; }
-.banners { grid-row: 2; display: flex; flex-direction: column; gap: 8px; margin-top: 12px; position: relative; z-index: 20; }
-.ban { position: relative; display: flex; align-items: center; gap: 16px; height: 40px; padding: 0 8px 0 20px; background-color: rgba(30, 8, 14, .94); --hl: rgba(255, 77, 94, .7); box-shadow: 0 0 32px rgba(255, 77, 94, .2); animation: bandown .32s var(--ease) both; cursor: pointer; }
-.ban::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--alert); animation: breathe 1.6s ease-in-out infinite; }
+.banners { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; position: relative; z-index: 20; }
+.ban-list { display: flex; flex-direction: column; gap: 8px; }
+.ban-list:empty { display: none; }
+.ban { position: relative; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 12px; background-color: rgba(30, 8, 14, .94); --hl: rgba(255, 77, 94, .7); box-shadow: 0 0 32px rgba(255, 77, 94, .2); animation: bandown .32s var(--ease) both; }
+.ban::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--alert); animation: breathe 1.6s ease-in-out infinite; pointer-events: none; }
+.ban-open { display: flex; flex: 1; align-self: stretch; align-items: center; gap: 16px; min-width: 0; padding: 0 8px; }
+.ban-open:hover .ban-p, .ban-open:hover .ban-r { text-decoration: underline; text-underline-offset: 3px; }
 .ban-w { color: var(--alert); display: flex; align-items: center; gap: 8px; }
 .ban-p { color: var(--ink); }
 .ban-t { color: var(--ink); min-width: 0; flex: 1; }
 .ban-w, .ban-p, .ban-r, .ban-tm, .ban-x { flex: none; }
-.ban-t i { font-style: normal; color: var(--ink-2); }
 .ban-r { color: var(--alert); font-weight: 600; white-space: nowrap; }
 .ban-rs { display: none; }
 .ban-tm { font: 400 13px/20px var(--f-mono); color: var(--ink); white-space: nowrap; }
 .ban-x { width: 28px; height: 28px; border-radius: 14px; display: grid; place-items: center; color: var(--ink-2); }
 .ban-x:hover { color: var(--ink); background: rgba(255, 77, 94, .15); }
-.ban:focus-visible { outline: none; box-shadow: inset 0 0 0 2px rgba(30, 8, 14, .94), inset 0 0 0 4px var(--arc); }
-.ban-more { padding: 2px 12px; border-radius: 10px; background: rgba(255, 77, 94, .12); border: 1px solid rgba(255, 77, 94, .5); color: var(--alert); white-space: nowrap; }
+.ban-open:focus-visible { outline-offset: -4px; }
+.ban-more { min-height: 28px; padding: 2px 8px; border-radius: 16px; background: rgba(255, 77, 94, .12); border: 1px solid rgba(255, 77, 94, .5); color: var(--alert); white-space: nowrap; flex: none; }
 .ban-more:hover { background: rgba(255, 77, 94, .22); }
 .warnings { display: flex; flex-direction: column; gap: 4px; max-height: min(24vh, 190px); overflow-y: auto; }
 .warning { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 2px 8px 2px 12px; background: rgba(29, 22, 12, .95); border-left: 3px solid var(--amber); }
@@ -53,11 +56,10 @@ button.warning-text:hover { text-decoration: underline; }
 .window-link:hover { background: var(--arc-15); }
 .cr-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cr-title-line .window-link { padding: 0 3px; }
-.conn { position: fixed; z-index: 45; top: 56px; left: 0; right: 0; height: 28px; display: flex; align-items: center; justify-content: center; gap: 12px; background: rgba(40, 26, 6, .92); border-bottom: 1px solid rgba(255, 181, 71, .5); color: var(--amber); }
+.conn { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; padding: 4px 12px; background: rgba(40, 26, 6, .92); border: 1px solid rgba(255, 181, 71, .5); color: var(--amber); }
 .conn[data-s=down] { background: rgba(40, 8, 14, .92); border-color: rgba(255, 77, 94, .5); color: var(--alert); }
 .conn .mono { color: var(--ink-2); font-size: 11px; }
-.conn button { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-.stale .main, .stale .p-tick { opacity: .5; filter: saturate(.5); transition: opacity .3s, filter .3s; }
+.conn button { margin-left: auto; min-height: 36px; padding: 0 4px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---- top bar ---- */
 .top { position: relative; z-index: 30; display: flex; align-items: center; gap: 24px; height: 56px; margin: 0 -24px; padding: 0 24px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, rgba(8, 17, 28, .9), rgba(8, 17, 28, .55)); backdrop-filter: blur(14px); }
@@ -72,7 +74,7 @@ button.warning-text:hover { text-decoration: underline; }
 .clock { display: flex; align-items: baseline; gap: 12px; margin: 0 auto; white-space: nowrap; }
 .clock-t { font: 400 18px/24px var(--f-mono); color: var(--ink); }
 .clock-d, .clock-u { color: var(--ink-2); }
-.top-r { display: flex; align-items: center; gap: 8px; flex: none; }
+.top-r, .top-tools { display: flex; align-items: center; gap: 8px; flex: none; }
 .top-chips { display: flex; gap: 8px; align-items: center; }
 .stream { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px 0 4px; color: var(--arc); }
 .stream-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px currentColor; }
@@ -113,7 +115,6 @@ button.warning-text:hover { text-decoration: underline; }
 /* Cockpit entry in the toolbar, and the masked shell shown instead of the dashboard while discreet display is on. */
 .cockpit-open { height: 32px; padding: 0 12px; gap: 6px; }
 .cockpit-open .ic { width: 16px; height: 16px; }
-@media (max-width: 599px) { .cockpit-open span { display: none; } .cockpit-open { min-width: 32px; padding: 0 8px; } }
 .masked { position: relative; z-index: 1; display: grid; gap: 16px; align-content: center; justify-items: start; max-width: 560px; min-height: 60vh; margin: 0 auto; padding: 24px 16px; }
 .masked h1 { margin: 0; font: 600 18px/24px var(--f-label); letter-spacing: .14em; text-transform: uppercase; color: var(--ink); }
 .masked p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 20px; }

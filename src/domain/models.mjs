@@ -60,6 +60,7 @@ export function normalizeModel(raw) {
 export function modelInfo(raw, info) {
   const m = normalizeModel(raw);
   if (info?.codexProvider) m.provider = info.codexProvider;
+  if (info?.agentProvider) m.provider = info.agentProvider;     // OpenCode: the provider it recorded, not a guess from the id
   if (m.provider === 'anthropic' && (info?.bedrock || info?.rootBedrock)) m.provider = 'bedrock';
   return m;
 }

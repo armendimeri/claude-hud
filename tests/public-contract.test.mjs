@@ -13,7 +13,7 @@ const pick = (obj, sample) => Object.fromEntries(Object.keys(sample).map(key => 
 const isTime = value => Number.isSafeInteger(value) && value > 1_000_000_000_000;
 
 function checkSnapshot(snapshot, mode) {
-  keys(snapshot, mode === false ? [...samples.commonKeys, 'codex'] : samples.commonKeys);
+  keys(snapshot, mode === false ? [...samples.commonKeys, 'codex', 'opencode'] : samples.commonKeys);
   assert.equal(snapshot.demo, mode);
   assert.equal(typeof snapshot.host, 'string');
   assert.match(snapshot.version, /^\d+\.\d+\.\d+/);
@@ -60,6 +60,7 @@ test('live HTTP and SSE preserve snapshot shape, frame order and replacement beh
   checkSnapshot(snapshot, false);
   assert.deepEqual(pick(snapshot, samples.live), samples.live);
   assert.deepEqual(snapshot.codex, { readable: true, error: null, directories: [hud.codex, hud.extraCodex] });
+  assert.deepEqual(snapshot.opencode, { readable: false, error: null }, 'no OpenCode database in the test home');
   const session = snapshot.sessions.find(s => s.id === sessionId);
   assert.equal(session.pid, process.pid);
   assert.equal(session.cwd, hud.dir);

@@ -178,7 +178,11 @@ button { font: inherit; color: inherit; }
 .hl.is-sel { background: linear-gradient(90deg, rgba(8, 40, 52, .9), rgba(6, 26, 36, .6)); }
 .hl.is-sel .hl-title { color: #fff; text-shadow: 0 0 10px rgba(var(--arc-rgb), .5); }
 .hl.is-hover .hl-title { color: #fff; }
-.hl.is-dim { opacity: .45; }
+.hl.is-dim { opacity: .28; }
+.hl.is-lit { background: linear-gradient(90deg, rgba(6, 30, 40, .8), rgba(6, 22, 32, .35)); }
+.hl.is-lit .hl-title { color: #fff; }
+.hl[data-tier="1"] .hl-title { font-size: 13px; color: var(--ink-2); }
+.hl[data-tier="1"].is-lit .hl-title, .hl[data-tier="1"].is-sel .hl-title { color: #fff; }
 .hl[data-c=dim] .hl-title { color: var(--ink-2); }
 
 .hg { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; will-change: transform; transition: opacity .3s var(--ease); }
@@ -186,13 +190,16 @@ button { font: inherit; color: inherit; }
 .hg-counts { font: 400 11px/1 var(--f-mono); color: var(--ink-3); white-space: nowrap; }
 .hg.is-sel .hg-name { color: var(--arc); text-shadow: 0 0 12px rgba(var(--arc-rgb), .8); }
 .hg.is-sel .hg-counts { color: var(--ink-2); }
-.hg.is-dim { opacity: .5; }
+.hg.is-dim { opacity: .35; }
 
 .hr-core { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; will-change: transform; }
-.hr-num { font: 700 34px/1 var(--f-disp); color: var(--arc); font-variant-numeric: tabular-nums; text-shadow: 0 0 16px rgba(var(--arc-rgb), .9), 0 0 42px rgba(var(--arc-rgb), .4); }
-.hr-word { font: 700 11px/1 var(--f-label); letter-spacing: .24em; padding-left: .24em; color: var(--ink-2); white-space: nowrap; }
+.hr-name { font: 700 11px/1 var(--f-disp); letter-spacing: .3em; padding-left: .3em; color: var(--arc); text-shadow: 0 0 10px rgba(var(--arc-rgb), .8); white-space: nowrap; }
+.hr-word { font: 600 11px/1 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hr-core { gap: 5px; }
 
-.h-badge { position: absolute; left: 0; top: 0; padding: 2px 5px; font: 600 11px/1 var(--f-mono); color: var(--arc); background: rgba(3, 8, 14, .75); border: 1px dashed rgba(var(--arc-rgb), .5); }
+.h-badge { position: absolute; left: 0; top: 0; padding: 3px 6px; font: 700 11px/1 var(--f-label); letter-spacing: .1em; color: var(--arc); background: rgba(3, 10, 18, .85); border: 1px dashed rgba(var(--arc-rgb), .7); white-space: nowrap; }
+.h-badge[data-f=done] { color: var(--ok); border-color: rgba(77, 255, 166, .6); }
+.h-badge.is-hover { background: rgba(8, 40, 52, .95); }
 .h-reticle { position: absolute; left: 0; top: 0; pointer-events: none; animation: lock .32s var(--ease) both; }
 .h-reticle i { position: absolute; width: 30%; height: 30%; border: 0 solid var(--arc); filter: drop-shadow(0 0 4px rgba(var(--arc-rgb), .9)); }
 .h-reticle i:nth-child(1) { left: 0; top: 0; border-left-width: 2px; border-top-width: 2px; }

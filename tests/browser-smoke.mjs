@@ -232,8 +232,11 @@ try {
     const dismissedId = await evaluate(`document.querySelector('${amber}').dataset.alertId`);
     assert.ok(dismissedId, 'the dismissed warning has an alert id');
     await click(amber + ' .ban-x');
-    const peak = await evaluate(`document.querySelector('${chart}').getAttribute('aria-label')`);
-    await until(`document.querySelector('${chart}').getAttribute('aria-label') !== ${JSON.stringify(peak)}`, 'real SSE changed the plotted output');
+    // The chart's aria-label names only the peak minute, which stays put for most of a minute once an earlier minute holds
+    // the peak; the polyline's points move with every push of new output. Follow both.
+    const plotted = `(() => { const c = document.querySelector('${chart}'); return c.getAttribute('aria-label') + '|' + c.lastElementChild.getAttribute('points'); })()`;
+    const peak = await evaluate(plotted);
+    await until(`${plotted} !== ${JSON.stringify(peak)}`, 'real SSE changed the plotted output');
     // A dismissed row stays in the DOM with class "leave" for 200 ms (animation.mjs leaveEl), so a state push that lands
     // right after the click would otherwise be checked while the row is still fading out.
     await until(`!document.querySelector('[data-alert-id=${JSON.stringify(dismissedId)}].leave')`, 'the dismissed warning finished leaving');
@@ -897,8 +900,17 @@ try {
         console.log(`pass ${where}: 30 bars, ${actual.models} model rows, no horizontal page scroll`);
       }
       await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+      const beforeReload = await evaluate('performance.timeOrigin');
       await call('Page.reload');
-      await until(usageReady, 'usage reloads at 1440');
+      // Loading the Usage stylesheet can transition the page padding. Each resize replaces the bars and restores focus.
+      await until(`performance.timeOrigin !== ${beforeReload} && ${usageReady} && (() => {
+        const page = document.querySelector('.usage-page');
+        const plot = page.querySelector('.usage-plot');
+        const svg = plot.querySelector('.usage-svg');
+        return document.querySelector('link[href*="usage.css"]')?.sheet &&
+          plot.clientWidth === Number(svg.getAttribute('width')) &&
+          !page.getAnimations({ subtree: true }).some(animation => animation instanceof CSSTransition);
+      })()`, 'usage reloads and the chart layout settles at 1440');
 
       // The keyboard reaches every bar and its tooltip.
       await evaluate(`document.querySelector('.usage-col[tabindex="0"]').focus()`);
@@ -1032,6 +1044,8 @@ try {
       const contexts = await evaluate('window.__contexts.length + (window.__contexts.attempts || 0)');
       const bytes = requests.filter(request => request.url.startsWith(hud.base + '/assets/')).length;
       assert.deepEqual(heavy, [], `${route}: a cold entry requests no cockpit, inspector, vendor or private asset`);
+      assert.equal(requests.some(request => /\/assets\/views\/usage\.mjs(?:\?|$)/.test(request.url)), false,
+        `${route}: only the Usage page loads its chart module`);
       assert.equal(contexts, 0, `${route}: a cold entry creates no WebGL context`);
       assert.equal(streams(), 1, `${route}: a cold entry opens exactly one public stream`);
       assert.equal(await evaluate(`!!document.querySelector('.cockpit')`), false, `${route}: no cockpit on a cold entry`);
@@ -1181,7 +1195,7 @@ try {
     }
     await openFresh('/?view=cockpit', { wait: cockpitReady });
     const panel = await holdRequests('*/assets/inspector/panel.mjs*');
-    await click('.cp-attn .ban');
+    await click('.cp-attn .ban-open');
     for (let i = 0; i < 100 && !panel.held.length; i++) await pause(50);
     assert.ok(panel.held.length > 0, 'the inspector module is being held');
     await click('.cp-exit');
@@ -1190,7 +1204,7 @@ try {
     await click('.cockpit-open');
     await until(cockpitReady, 'cockpit opens again');
     assert.equal(await evaluate(`document.querySelectorAll('.insp').length`), 0, 'the earlier inspector never appears in the new view');
-    await click('.cp-attn .ban');
+    await click('.cp-attn .ban-open');
     await until(`document.querySelector('.cp-insp .insp')`, 'a fresh selection opens the inspector');
     assert.deepEqual(requests.filter(request => request.url.includes('/api/operator/')), [], 'the preview makes no private requests even when inspecting');
     console.log('pass late module responses: only the current scene and inspector mounts survive navigation');
@@ -1246,6 +1260,7 @@ try {
   async function checkCockpitNarrow() {
     const probe = await call('Page.addScriptToEvaluateOnNewDocument', { source: WEBGL_PROBE });
     await call('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+    await call('Emulation.setTouchEmulationEnabled', { enabled: true });
     await openFresh('/?view=cards');
     requests.length = 0;
     await click('.cockpit-open');
@@ -1257,15 +1272,25 @@ try {
     const layout = await evaluate(`(() => {
       const visible = selector => { const el = document.querySelector(selector); return !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden'; };
       const row = document.querySelector('.cs-row').getBoundingClientRect();
-      return { status: visible('.cs-status'), retry: visible('.cs-btn'), list: visible('.cs-list'), note: document.querySelector('.cp-narrow-note')?.textContent,
+      const tools = [...document.querySelectorAll('.cp-tools .btn')].map(button => ({
+        label: button.innerText.trim(), height: button.getBoundingClientRect().height
+      }));
+      return { status: visible('.cs-status'), retry: visible('.cs-btn'), list: visible('.cs-list'), note: document.querySelector('.cp-narrow-note')?.textContent, tools,
         row: row.height, exit: document.querySelector('.cp-exit').getBoundingClientRect().height,
         scroll: document.documentElement.scrollWidth - innerWidth, narrow: document.querySelector('.cockpit').dataset.narrow };
     })()`);
-    assert.deepEqual({ ...layout, row: undefined, exit: undefined }, { status: false, retry: false, list: true, note: 'List view at this width', row: undefined, exit: undefined, scroll: 0, narrow: 'true' });
+    assert.deepEqual({ ...layout, row: undefined, exit: undefined, tools: undefined }, { status: false, retry: false, list: true, note: 'Session list', row: undefined, exit: undefined, tools: undefined, scroll: 0, narrow: 'true' });
+    assert.deepEqual(layout.tools.map(tool => tool.label), ['PLANS', 'VITALS', 'EFFECTS', 'DISCREET']);
+    assert.ok(layout.tools.every(tool => tool.height >= 44), 'cockpit tools are labelled 44 px targets');
     assert.ok(layout.row >= 44 && layout.exit >= 44, `list rows and the exit control are at least 44 px (${layout.row}, ${layout.exit})`);
     await capture('cockpit-narrow-list', 390, 844);
-    await click('.cs-row');
-    await until(`document.querySelector('.cp-main[data-insp="sheet"] .insp[data-mode="sheet"] .insp-back')`, 'the inspector opens as a sheet');
+    const tap = await evaluate(`(() => {
+      const row = document.querySelector('.cs-row').getBoundingClientRect();
+      return { x: row.left + row.width / 2, y: row.top + row.height / 2 };
+    })()`);
+    await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [tap] });
+    await call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await until(`document.querySelector('.cp-main[data-insp="sheet"] .insp[data-mode="sheet"] .insp-back')`, 'tapping a session opens the inspector as a sheet');
     const sheet = await evaluate(`(() => { const back = document.querySelector('.insp-back').getBoundingClientRect(); const sheet = document.querySelector('.cp-insp').getBoundingClientRect();
       return { back: back.height, width: sheet.width, scroll: document.documentElement.scrollWidth - innerWidth, vw: innerWidth }; })()`);
     assert.ok(sheet.back >= 44 && sheet.width >= sheet.vw - 28, `the sheet spans the width and Back to map is a 44 px target (${JSON.stringify(sheet)})`);
@@ -1281,6 +1306,7 @@ try {
     await keyPress('Escape', 'Escape', 27);
     await until(`document.querySelector('.cp-drawer').hidden`, 'Escape closes the narrow vitals drawer');
     // Widening tries WebGL for the first time, with the list still available on a GPU-less browser.
+    await call('Emulation.setTouchEmulationEnabled', { enabled: false });
     await call('Emulation.setDeviceMetricsOverride', { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false });
     await until(`document.querySelector('.cockpit').dataset.narrow === 'false' &&
       (window.__contexts.length || window.__contexts.attempts) && document.querySelector('.cockpit').hudScene?.getMode() !== 'loading'`,
@@ -1317,7 +1343,7 @@ try {
     await until(`document.querySelector('.cockpit').hudScene?.getMode() !== 'loading'`, 'scene settles');
     await click('[data-drawer=plans]');
     await until(`!document.querySelector('.cp-drawer').hidden`, 'the Plans drawer opens');
-    await evaluate(`document.querySelector('.cp-attn .ban').focus()`);
+    await evaluate(`document.querySelector('.cp-attn .ban-open').focus()`);
     await keyPress('Enter', 'Enter', 13);
     await until(`document.querySelector('.cp-insp .insp')`, 'the attention row opens the inspector');
     assert.equal(await evaluate(`document.querySelector('.cp-main').dataset.insp !== 'none'`), true);
@@ -1325,7 +1351,7 @@ try {
     await until(`!document.querySelector('.cp-insp .insp')`, 'Escape closes the inspector first');
     assert.equal(await evaluate(`!document.querySelector('.cp-drawer').hidden`), true, 'the drawer is still open');
     assert.equal(await evaluate(`new URL(location.href).searchParams.get('project')`), project);
-    assert.equal(await evaluate(`document.activeElement?.classList.contains('ban')`), true, 'focus returns to the attention row that opened the inspector');
+    assert.equal(await evaluate(`document.activeElement?.classList.contains('ban-open')`), true, 'focus returns to the attention button that opened the inspector');
     await keyPress('Escape', 'Escape', 27);
     await until(`document.querySelector('.cp-drawer').hidden`, 'the second Escape closes the drawer');
     assert.equal(await evaluate(`new URL(location.href).searchParams.get('project')`), project, 'closing the drawer keeps the project');
@@ -1371,7 +1397,7 @@ try {
     })();
     assert.ok(normal > 3, 'control: the normal display does contain identifying strings (' + normal + ')');
 
-    await click('.cp-attn .ban');
+    await click('.cp-attn .ban-open');
     await until(`document.querySelector('.cp-insp .insp')`, 'inspector opens before discreet');
     await click('.cp-discreet');
     await until(`!document.querySelector('.cp-insp .insp') && document.querySelector('.cockpit').dataset.discreet === 'on'`, 'discreet closes the inspector');
@@ -1404,6 +1430,11 @@ try {
     // Exit while discreet asks first.
     await click('.cockpit .cp-exit');
     await until(`!document.querySelector('.cp-exit-sheet').hidden`, 'Exit asks while discreet');
+    assert.ok(await evaluate(`(() => {
+      const dialog = document.querySelector('.cp-exit-sheet');
+      document.querySelector('.cp-discreet').focus();
+      return dialog.matches(':modal') && dialog.contains(document.activeElement);
+    })()`), 'the discreet exit keeps focus in the confirmation');
     assert.equal(await evaluate(`document.activeElement.textContent`), 'Stay discreet');
     await keyPress('Escape', 'Escape', 27);
     await until(`document.querySelector('.cp-exit-sheet').hidden`, 'Escape closes the exit sheet');
@@ -1567,7 +1598,7 @@ try {
       assert.deepEqual(cockpit.titles, dash.titles, `${width}px: the same live sessions, distinct by position even with equal titles`);
       assert.equal(cockpit.lastDone, dash.lastDone === 'Nothing has finished yet' ? 'Nothing has finished yet' : dash.lastDone, `${width}px: the last completion matches`);
       // Inspector header from the attention row against the card.
-      await click('.cp-attn .ban');
+      await click('.cp-attn .ban-open');
       await until(`document.querySelector('.cp-insp .insp-vitals')`, 'inspector header');
       const vitals = await evaluate(`document.querySelector('.cp-insp .insp-vitals').textContent`);
       if (cardVitals?.ctx) assert.ok(vitals.includes('Context ' + cardVitals.ctx) && vitals.includes('Tokens ' + cardVitals.tok), `${width}px: inspector vitals (${vitals}) match the card (${JSON.stringify(cardVitals)})`);
@@ -1616,10 +1647,18 @@ try {
       // Connection: last-known state and an explicit reconnect state, in both surfaces.
       await evaluate(`window.__frozen.receiver.error(false)`);
       await until(`document.querySelector('.cockpit')?.dataset.connection === 'reconnecting'`, 'the cockpit shows the dropped stream');
-      const dropped = await evaluate(`({ text: document.querySelector('.cp-recon').textContent, scene: document.querySelector('.cockpit-scene')?.dataset.connection, titles: document.querySelectorAll('.cs-row').length })`);
-      assert.match(dropped.text, /Reconnecting.*last update \d+s ago.*showing last known state.*live actions paused/, `${width}px: ${dropped.text}`);
+      const dropped = await evaluate(`({
+        text: document.querySelector('.cp-recon-t').textContent,
+        age: document.querySelector('.cp-recon-age').textContent,
+        scene: document.querySelector('.cockpit-scene')?.dataset.connection,
+        titles: document.querySelectorAll('.cs-row').length,
+        opacity: getComputedStyle(document.querySelector('.cs-list')).opacity,
+      })`);
+      assert.match(dropped.text, /reconnecting.*showing last known state.*live actions paused/i, `${width}px: ${dropped.text}`);
+      assert.match(dropped.age, /^Last update \d+s ago$/);
       assert.equal(dropped.scene, 'reconnecting');
       assert.ok(dropped.titles > 0, 'the last known sessions stay on screen');
+      assert.equal(dropped.opacity, '1', 'the session list stays readable during reconnects');
       await capture('coverage-cockpit-reconnecting', width, height);
       await evaluate(`{ window.__frozen.receiver.open(); window.__frozen.frame(window.__frozen.snapshot); }`);
       await until(`document.querySelector('.cockpit')?.dataset.connection === 'live'`, 'the cockpit returns to live');

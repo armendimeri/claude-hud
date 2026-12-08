@@ -107,7 +107,7 @@ function createOperatorSlot(load) {
  * Connects the application engine to an instance-local publisher, writer and lifecycle.
  * @param {Function} createEngine
  * @param {{operator?: object}} [options]  test and integration overrides for the operator service
- *   (open, resolveAdapter, createDispatcher, clock, verifyAcl).
+ *   (open, resolveAdapter, resolveConnection, createDispatcher, clock, verifyAcl).
  */
 export function createRuntime(createEngine, { operator: operatorOptions = {} } = {}) {
   const lifetime = createLifetime();
@@ -118,9 +118,21 @@ export function createRuntime(createEngine, { operator: operatorOptions = {} } =
   let started = false;
   let closing;
   let writes = [];
-  const operator = engine.operator ? createOperatorSlot(() => import('../operator/routes.mjs').then(module => module.createOperatorService({
-    ...engine.operator, readSnapshot: () => started && !closing ? publisher.readSnapshot() : null, ...operatorOptions,
-  }))) : null;
+  const operator = engine.operator ? createOperatorSlot(async () => {
+    const { createOperatorService } = await import('../operator/routes.mjs');
+    const defaults = {};
+    if (engine.operator.kind === 'live') {
+      const [{ createDispatcher }, { createProviderRegistry }] = await Promise.all([
+        import('../operator/dispatch.mjs'), import('../providers/registry.mjs'),
+      ]);
+      const providers = createProviderRegistry();
+      Object.assign(defaults, { createDispatcher, resolveAdapter: providers.resolveAdapter, closeProviders: providers.close });
+    }
+    return createOperatorService({
+      ...engine.operator, readSnapshot: () => started && !closing ? publisher.readSnapshot() : null,
+      ...defaults, ...operatorOptions,
+    });
+  }) : null;
 
   function flushWrites() {
     const batch = writes;

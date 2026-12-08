@@ -206,6 +206,7 @@ function mountGallery(mount) {
     nodeSpec('Node: context 95%', sess({ project: 'Demo', status: 'idle', currentTool: null, context: ctx(95), title: 'Nearly full' })),
     nodeSpec('Node: Anthropic', sess({ project: 'Demo', provider: 'anthropic', title: 'Anthropic API' })), nodeSpec('Node: Bedrock', sess({ project: 'Demo', provider: 'bedrock', modelRaw: 'us.anthropic.claude-opus-5-5', title: 'Amazon Bedrock' })),
     nodeSpec('Node: Codex', sess({ project: 'Demo', agent: 'codex', provider: 'openai', model: 'gpt-6-astra', modelRaw: 'gpt-6-astra', title: 'Codex session' })),
+    nodeSpec('Node: OpenCode, local model', sess({ project: 'Demo', agent: 'opencode', provider: 'local', model: 'qwen4', modelRaw: 'qwen4', title: 'OpenCode session' })),
     netSpec('Empty', [], 220)[0],
     netSpec('Hover: the path to the hub lights up, the card docks away from it', [nested({ project: 'Demo' })], 360, null, (n, list) => n.hoverDemo(list[0].subagents[1].id))[0],
     netSpec('Pinned: the card stays, with “Show in cards”', [nested({ project: 'Demo' })], 420, null, (n, list) => n.pin(list[0].subagents[0].id))[0],
@@ -328,8 +329,8 @@ function mountGallery(mount) {
   for (const x of [fresh, idle, ended]) { const c = sessionCard({ jump: () => {} }); c.update(x, cardCtx); moreBox.append(c.el); }
   const errP = panel('p-plans', 'Plans'); errP.el.style.flex = '1'; errP.guard(() => { throw new Error('Cannot read properties of undefined (reading \'phases\')'); }, () => {});
   const emptyP = panel('p-sess', 'Sessions'); emptyP.content.append(h('div', { class: 'cards-empty' }, h('span', { class: 'label', text: 'No active sessions' }), ' · systems nominal'));
-  const conn = h('div', { class: 'conn gal-static', 'data-s': 'reconnecting' }, h('span', { class: 'label', text: 'Connection lost · reconnecting' }), h('span', { class: 'mono', text: 'last update 12s ago' }), h('button', { type: 'button', text: 'Retry now' }));
-  const connDown = h('div', { class: 'conn gal-static', 'data-s': 'down' }, h('span', { class: 'label', text: 'HUD server not answering' }), h('span', { class: 'mono', text: 'last update 41s ago' }), h('button', { type: 'button', text: 'Retry now' }));
+  const conn = h('div', { class: 'conn', 'data-s': 'reconnecting' }, h('span', { text: 'Connection lost · reconnecting · showing last known state' }), h('span', { class: 'mono', text: 'Last update 12s ago' }), h('button', { type: 'button', text: 'Retry now' }));
+  const connDown = h('div', { class: 'conn', 'data-s': 'down' }, h('span', { text: 'HUD server not answering · showing last known state' }), h('span', { class: 'mono', text: 'Last update 41s ago' }), h('button', { type: 'button', text: 'Retry now' }));
   const topB = topBar({ now, motion, reactor, odo, audio, voice }); topB.update({ host, demo: false, hooksInstalled: false, now: t, uptime: 2 * 3600e3 + 14 * 60e3, sessions: all, totals: totals(all) }); topB.setStream('live');
   section('Alerts, feed, externals, page states', null,
     wide('Top bar (hooks not installed)', h('div', { class: 'gal-topbar' }, topB.el)),
@@ -337,7 +338,7 @@ function mountGallery(mount) {
     wide('Ticker', tkP.el), spec('Feed tags', h('div', { class: 'row' }, ...Object.entries(FEED_TAGS).map(([k, w]) => h('span', { class: 'tk-tag', 'data-k': k, style: 'padding:0 8px', text: w })))),
     spec('More below: a panel that scrolls says what it hides; a click brings it up', moreP.el), spec('Externals panel (D12 on)', exP.el),
     spec('Empty', emptyP.el), spec('Error in one panel, with retry', h('div', { style: 'height:220px;display:flex' }, errP.el)),
-    wide('Reconnecting, then down: the last state stays, dimmed', h('div', { class: 'col' }, conn, connDown, (() => { const c = sessionCard(); c.update(busy, cardCtx); return h('div', { class: 'stale', style: 'width:100%' }, h('div', { class: 'main gal-main' }, h('div', { class: 'cards' }, c.el))); })())));
+    wide('Reconnecting, then down', h('div', { class: 'col' }, conn, connDown, (() => { const c = sessionCard(); c.update(busy, cardCtx); return h('div', { class: 'main gal-main', style: 'width:100%' }, h('div', { class: 'cards' }, c.el)); })())));
 
   // ---- render the networks once they have a size; then keep the fixtures alive so the motion can be reviewed ----
   const netCtx = { byId: new Map([...all, ...dense, one].map(x => [x.id, x])), plans: galleryPlans, host, maxTok: 1, maxCache: 1 };

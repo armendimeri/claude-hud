@@ -21,18 +21,17 @@
 //     slotRing[k], where order() is a bit-reversal spread so the first slots are far apart (0 = front, 1 = back, ...).
 //  6. TIERS. Sessions stand on the platform (tier 0, crystal at tierY[0]). Subagents float on a separate tier above
 //     their parent: depth d at y = tierY[min(d, 3)]. A child takes the lowest free child index under its parent and
-//     sits on a small circle around the parent's xz: index c of ring k at radius childRing[k], angle π/2 + spread(c)·2π/cap.
+//     sits straight above the parent, offset sideways by s·childStep (s = 0, −1, +1, −2, +2; a second row behind).
 //     Folded "+n finished" chips are children too.
 //  7. LABELS. A project's name goes outside its platform, on the side away from the hub (rule in holo.mjs).
 export const ORBIT = Object.freeze({
   hubClear: 5.2,
   gap: 5,
-  slotRing: [3.3, 6.2, 9.1],
+  slotRing: [4.2, 7.4, 10.6],
   slotCap: [6, 12, 18],
   platformPad: 2.3,
-  tierY: [1.7, 4.2, 6.2, 8.0],
-  childRing: [1.25, 2.3],
-  childCap: [6, 12],
+  tierY: [1.7, 4.6, 6.8, 8.6],
+  childStep: 1.6,
   historyLimit: 256,
 });
 
@@ -68,10 +67,12 @@ export function slotOffset(slot) {
 }
 /** Offset of a child from its parent (horizontal only; the height comes from the tier). */
 export function childOffset(index) {
-  const { k, j, cap } = ringOf(index, ORBIT.childCap);
-  const a = Math.PI / 2 + spread(cap)[j] * TAU / cap + (k % 2 ? Math.PI / cap : 0);
-  const r = ORBIT.childRing[k];
-  return { x: Math.cos(a) * r, z: Math.sin(a) * r };
+  // Children stack straight up on the tier above their parent. One child sits exactly above it; more spread
+  // sideways along x in steps of childStep (0, −1, +1, −2, +2 ...); from the sixth child on, a second row
+  // sits childStep further back (−z). Straight risers make "raised above its parent" readable at a glance.
+  const row = Math.floor(index / 5), j = index % 5;
+  const s = Math.ceil(j / 2) * (j % 2 ? -1 : 1);
+  return { x: s * ORBIT.childStep, z: -row * ORBIT.childStep };
 }
 export const platformRadius = ring => ORBIT.slotRing[Math.min(ring, ORBIT.slotRing.length - 1)] + ORBIT.platformPad;
 /** Angle of project i of n on the orbit. */

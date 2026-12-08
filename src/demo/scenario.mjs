@@ -43,7 +43,7 @@ export function createDemo(mode, { unclaimedMs, stalledMs }, lifetime, publisher
       id: randomUUID(), agent: o.agent || 'claude', pid: rnd(2000, 60000), project: o.project, cwd: repo(o.folder || o.project), name: `${o.project.toLowerCase()}-${rnd(16, 255).toString(16)}`,
       title: o.title, entrypoint: o.entrypoint || 'claude-vscode', version: '2.1.312', status: o.status,
       needsYou: o.needsYou ? { since: t0 - (o.needsFor || 60) * 1000, reason: o.needsYou, kind: o.needsKind || 'permission' } : null,
-      provider: o.agent === 'codex' ? 'openai' : mi.provider, model: mi.model, modelRaw: model, effort: o.effort || 'high', branch: o.branch || 'main',
+      provider: o.provider || (o.agent === 'codex' ? 'openai' : mi.provider), model: mi.model, modelRaw: model, effort: o.effort || 'high', branch: o.branch || 'main',
       startedAt: t0 - (o.age || 1800) * 1000, lastActivityAt: t0 - (o.quiet || 2) * 1000, endedAt: o.status === 'ended' ? t0 - (o.endedAgo || 180) * 1000 : null,
       currentTool: null, tools: rnd(6, 180), startedBy: null, tokens: tok(o.scale || 1), tokensTree: null, context: null, subagents: [],
       turn: { startedAt: o.status === 'busy' ? t0 - 30_000 : null, lastMs: 94_000 },
@@ -91,6 +91,8 @@ export function createDemo(mode, { unclaimedMs, stalledMs }, lifetime, publisher
     sub(coordinator, explore.id, 2, AGENT_JOBS[1], { age: 50, modelRaw: 'claude-haiku-5-5' });
     cycler = sub(coordinator, coordinator.id, 1, AGENT_JOBS[2], { age: 10, modelRaw: 'claude-haiku-5-5' });
     codex = session({ project: 'FidiaCRM', agent: 'codex', entrypoint: 'cli', title: 'Clients: contact length limits (UX-12)', status: 'idle', branch: 'clients/UX-12', quiet: 900, effort: 'medium', modelRaw: 'gpt-6-astra' });
+    const opencode = session({ project: 'ImPOS-Maui', agent: 'opencode', entrypoint: 'opencode', title: 'Till screen: keyboard shortcuts for the payment step', status: 'busy', provider: 'local', modelRaw: 'qwen4', branch: 'till-keys', scale: 0.6 });
+    sub(opencode, opencode.id, 1, ['general', 'Find the till key handlers'], { age: 40, modelRaw: 'qwen4' });
     const ended = session({ project: 'WasteManagement2', title: 'Say hi', status: 'ended', endedAgo: 180, age: 240, effort: 'low', modelRaw: 'claude-haiku-5-5', scale: 0.1 });
     ended.startedBy = coordinator.id;
     waiter = session({ project: 'TourCMS', title: 'Booking changes: waiting on the review agent', status: 'idle', quiet: 40, branch: 'booking-changes/P4-price-check', modelRaw: 'claude-sonnet-5-5', effort: 'medium' });

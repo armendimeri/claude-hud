@@ -5,9 +5,13 @@
 - [ ] After release approval, perform the Windows task switchover and confirm port 7777, the installed hook path and fresh feed activity. Use the verified previous installation if rollback is needed. [Deployment and rollback](ARCHITECTURE.md#windows-deployment-and-rollback)
 - [ ] On a LAN device, open the deployed dashboard. Check that feed and plan updates arrive, clipboard copy works, and the kiosk view stays readable and awake. [HUD 0.3 owner checks](plans/hud-0-3/STATUS.md#p10-documentation-closeout)
 
+## Token history
+
+- [ ] Immediately after a reboot, before launching the HUD, Claude Code or Codex, run `node --expose-gc tests/tools/usage-history-measure.mjs` once from the repository root. Save `coldMs` with the file count, bytes read, warm scan times and RSS that the command prints. [Measurement tool](../tests/tools/usage-history-measure.mjs)
+
 ## Operator cockpit P1
 
-- [ ] Native-GPU cold-load timing is unmeasured. The P1 baseline ran with Edge's software renderer on the 40-load host. Repeat it on a machine with a GPU before the 3D scene gate.
+- [x] P12 compared the cold baseline and candidate on Iris Xe. The required timing budget remains open. [Native startup runs](plans/operator-cockpit/handoffs/P12.md)
 - [ ] Pages not opened in a browser by me: all of them. The Edge smoke wrote screenshots that nobody has reviewed. [Smoke screenshots](../.hud-tmp)
 
 ## Operator cockpit P1-01
@@ -16,7 +20,7 @@
 
 ## Operator cockpit P4
 
-- [ ] The history readers were tested on synthetic record shapes only. Feed a throwaway Claude Code session (temporary `CLAUDE_CONFIG_DIR`) and a throwaway Codex session (temporary `CODEX_HOME`) through `readHistory` to confirm the real formats. Planned for P5, P6 or P11. Regression check: `node --test tests/operator-history.test.mjs`.
+- [ ] Verify history from successful authenticated Claude Code and Codex turns in disposable profiles. P5 verified two genuine Claude CLI login-error transcripts and confirmed marker isolation. Regression check: `node --test tests/operator-history.test.mjs`. [Claude probe](plans/operator-cockpit/handoffs/P5-claude.md)
 
 ## Operator cockpit P8
 
@@ -30,4 +34,18 @@
 
 ## Operator cockpit P3
 
-- [ ] The inspector has run only against fixture clients in an isolated harness. Its look in the real shell is reviewed with P7. Regression checks: `node --test tests/cockpit-inspector.test.mjs` and `node src/web/inspector/harness/run.mjs`.
+- [x] Reviewed the integrated public inspector in native Edge at desktop and narrow widths with P7. P7-01 owns paired history. [P7 review](plans/operator-cockpit/handoffs/P7.md#review)
+
+## Operator cockpit P2-02
+
+- [x] The owner approved the cockpit installed on port 7777 on 2026-11-28. The integrated cockpit and inspector were checked in native Edge at 1440 × 900 on port 7790. [P2-02 handoff](plans/operator-cockpit/handoffs/P2-02-scene.md)
+- [ ] Re-run `node src/web/cockpit/harness/run-evidence.mjs --out=<dir>` (from PowerShell) on a quiet machine. On 2026-11-28 the opening, sustained-orbit and insertion timing checks failed on SwiftShader for both the P2-03 tree and the deployed P2-02 build. Not opened in a browser by the agent: live dense or selected views after P2-03 (only the sparse-live still).
+
+## Operator cockpit P2-04
+
+- [x] The owner approved the O-2 preview with hub gauges and vitals on 2026-11-28. [P2-04 handoff](plans/operator-cockpit/handoffs/P2-04.md#deployment)
+- [ ] Satellites have not been seen with real outside-Claude-Code data: this PC reports no external sources, so the live stills have none. They were checked with fixtures (software harness) and the `--demo` server (Edge smoke). Not opened by the agent in an interactive (non-headless) browser: any P2-04 page.
+
+## Operator cockpit P12
+
+- [ ] On the operator laptop, open a dense cockpit and identify the waiting session within two seconds. Automated checks covered the attention row, keyboard navigation and focus return at three widths. [Release evidence](plans/operator-cockpit/handoffs/P12.md)

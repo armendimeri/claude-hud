@@ -107,13 +107,14 @@ export function topBar({ now, motion, reactor, odo, audio, voice, openCockpit = 
     h('div', { class: 'mini', 'aria-hidden': 'true' }, mini.el, miniN.el),
     h('div', { class: 'clock' }, clockT, clockD, clockU),
     h('div', { class: 'top-chips' }, demo, hooks),
-    h('div', { class: 'top-r' }, cockpit, stream, fx.el, vo.el, so.el, no.el));
+    h('div', { class: 'top-r' }, cockpit, stream,
+      h('div', { class: 'top-tools', role: 'group', 'aria-label': 'Display and notifications' }, fx.el, vo.el, so.el, no.el)));
   let started = null;
   return {
     el,
     tick() { const t = now(); txt(clockT, fmtClock(t)); txt(clockD, fmtDate(t)); if (started) txt(clockU, 'up ' + fmtAge(t - started)); },
     update(st) {
-      txt(sub, 'Claude + Codex · ' + (st.host || 'this PC')); started = st.now - st.uptime;
+      txt(sub, 'Coding agents · ' + (st.host || 'this PC')); started = st.now - st.uptime;
       show(demo, !!st.demo); show(hooks, !st.demo && st.hooksInstalled === false);
       mini.update(st.sessions || [], st.totals || {}); miniN.set(String(st.totals?.agentsRunning || 0));
       this.tick();

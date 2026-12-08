@@ -6,11 +6,11 @@
 //   ?api=http://127.0.0.1:7790    live /api/state of a HUD (through serve.mjs's proxy when cross-origin)
 //   ?select=waiting|first|<n>     select a node at start (n = index in reading order)
 //   ?discreet=1  ?effects=0  ?opening=0|<seconds to freeze at>  ?sim=0  ?quality=auto|0|1|2|3
-import { createLayout } from '../../../../../../src/web/cockpit/layout.mjs';
 import { STATE, accessibleName, diffModels, projectSnapshot } from '../../../../../../src/web/cockpit/projection.mjs';
 import { fmtDur, provName } from '../../../../../../src/web/components/format.mjs';
 import { glyph } from '../../../../../../src/web/components/status.mjs';
 import { createHolo } from './holo.mjs';
+import { createOrbitLayout } from './orbit-layout.mjs';
 import { dense, sparse, tick } from './fixtures.mjs';
 
 const params = new URLSearchParams(location.search);
@@ -54,7 +54,7 @@ holo.setTimeFormatter(timerOf);
 holo.setEffects(state.effects);
 holo.setDiscreet(state.discreet);
 if (params.get('quality')) holo.setQualityMode(params.get('quality'));
-const layout = createLayout();
+const layout = createOrbitLayout();
 const expanded = new Set();
 
 function frameRect() {

@@ -81,32 +81,35 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   }
 
   // ---- DOM ---------------------------------------------------------------------------------------------------------
-  const heading = h('h1', { class: 'cp-title label', tabindex: '-1', text: 'Cockpit' });
+  const heading = h('h1', { class: 'cp-title', tabindex: '-1', text: 'Cockpit' });
   const exit = h('button', { class: 'btn cp-exit', type: 'button', 'aria-label': 'Return to dashboard' }, icon('back'), h('span', { text: 'Dashboard' }));
   const scope = h('select', { class: 'cp-scope', id: 'cp-scope', 'aria-label': 'Project scope' });
   const counts = h('div', { class: 'cp-counts', role: 'group', 'aria-label': 'Counts' });
   const connection = h('span', { class: 'cp-conn label', role: 'status' }, h('span', { class: 'stream-dot' }), h('span', { class: 'cp-conn-w' }));
   const plansButton = h('button', { class: 'btn cp-tool', type: 'button', 'data-drawer': 'plans', 'aria-label': 'Plans', 'aria-expanded': 'false', 'aria-controls': 'cp-drawer' }, icon('plan'), h('span', { text: 'Plans' }));
-  const vitalsButton = h('button', { class: 'btn cp-tool', type: 'button', 'data-drawer': 'vitals', 'aria-label': 'Vitals', 'aria-expanded': 'false', 'aria-controls': 'cp-drawer' }, icon('effects'), h('span', { text: 'Vitals' }));
+  const vitalsButton = h('button', { class: 'btn cp-tool', type: 'button', 'data-drawer': 'vitals', 'aria-label': 'Vitals', 'aria-expanded': 'false', 'aria-controls': 'cp-drawer' }, icon('vitals'), h('span', { text: 'Vitals' }));
   const effectsButton = h('button', { class: 'btn cp-tool cp-effects', type: 'button', 'aria-label': 'Effects', 'aria-pressed': String(motion.fx) }, icon('effects'), h('span', { text: 'Effects' }));
   lifetime.listen(effectsButton, 'click', () => motion.setFx(!motion.fx));
   lifetime.onClose(motion.on(() => setAttr(effectsButton, 'aria-pressed', String(motion.fx))));
   const discreetButton = h('button', { class: 'btn cp-tool cp-discreet', type: 'button', 'aria-label': 'Discreet display', 'aria-pressed': 'false' }, icon('eye'), h('span', { text: 'Discreet' }));
-  const bar = h('header', { class: 'cp-bar' }, exit, heading, scope, counts, connection, plansButton, vitalsButton, effectsButton, discreetButton);
+  const tools = h('div', { class: 'cp-tools', role: 'group', 'aria-label': 'Cockpit controls' }, plansButton, vitalsButton, effectsButton, discreetButton);
+  const bar = h('header', { class: 'cp-bar' }, exit, heading, scope, counts, connection, tools);
 
   const reconnectText = h('span', { class: 'cp-recon-t' });
+  const reconnectAge = h('span', { class: 'mono cp-recon-age' });
   const reconnectRetry = h('button', { class: 'btn', type: 'button', text: 'Retry now', hidden: true, on: { click: () => store.reconnect() } });
-  const reconnect = h('div', { class: 'cp-recon', role: 'status', hidden: true }, icon('alert'), reconnectText, reconnectRetry);
+  const reconnect = h('div', { class: 'cp-recon', hidden: true }, icon('alert'), reconnectText, reconnectAge, reconnectRetry);
 
   const attention = h('div', { class: 'cp-attn' });
   const awayHost = h('div', { class: 'cp-away' });
-  const narrowNote = h('p', { class: 'cp-narrow-note label', hidden: true, text: 'List view at this width' });
+  const narrowNote = h('p', { class: 'cp-narrow-note label', hidden: true, text: 'Session list' });
   const stage = h('div', { class: 'cp-stage' }, narrowNote);
-  const sceneHost = h('div', { class: 'cp-scene' });
+  const sceneLoading = h('p', { class: 'cp-loading', role: 'status', text: 'Loading sessions…' });
+  const sceneHost = h('div', { class: 'cp-scene' }, sceneLoading);
   stage.prepend(sceneHost);
   const inspHost = h('aside', { class: 'cp-insp', 'aria-label': 'Session inspector' });
   const drawer = h('section', { class: 'cp-drawer', id: 'cp-drawer', hidden: true });
-  const main = h('div', { class: 'cp-main', 'data-insp': 'none' }, stage, inspHost, drawer);
+  const main = h('main', { class: 'cp-main', 'data-insp': 'none' }, stage, inspHost, drawer);
 
   const lastTag = h('span', { class: 'cp-last-tag label', text: 'Last done' });
   const lastText = h('span', { class: 'cp-last-text trunc', text: 'Nothing has finished yet' });
@@ -114,7 +117,7 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   const feedButton = h('button', { class: 'btn cp-tool', type: 'button', 'data-drawer': 'feed', 'aria-expanded': 'false', 'aria-controls': 'cp-drawer' }, icon('file'), h('span', { text: 'Activity' }));
   const strip = h('footer', { class: 'cp-strip' }, h('p', { class: 'cp-last' }, lastTag, lastText, lastAge), feedButton);
 
-  const exitSheet = h('div', { class: 'cp-exit-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'cp-exit-h', hidden: true });
+  const exitSheet = h('dialog', { class: 'cp-exit-sheet', 'aria-labelledby': 'cp-exit-h', 'aria-describedby': 'cp-exit-d', hidden: true });
   const root = h('div', { class: 'cockpit', 'data-discreet': 'off', 'data-connection': 'live', 'data-narrow': 'false' },
     backgroundLayer(), bar, reconnect, attention, awayHost, main, strip, exitSheet);
   element.append(root);
@@ -138,11 +141,13 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   import(SCENE_URL).then(module => {
     // The import can finish after the operator left (or left and came back): the lifetime says whether this mount is current.
     if (closed || lifetime.signal.aborted || !sceneHost.isConnected) return;
+    sceneLoading.remove();
     scene = module.mountScene(sceneHost, { store, actions: sceneActions, motion, signal: lifetime.signal, loadThree });
     lifetime.onClose(scene);
     if (scene.onHubFocus) lifetime.onClose(scene.onHubFocus(syncVitalsButton));
   }, () => {
     if (closed) return;
+    sceneLoading.remove();
     narrowNote.hidden = false;
     txt(narrowNote, 'The 3D view could not be loaded · showing the list');
     fallback = createSessionList({ store, actions, onSelect: inspect });
@@ -151,7 +156,7 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   });
   function applyNarrow() {
     root.dataset.narrow = String(narrow.matches);
-    show(narrowNote, narrow.matches && !fallback);
+    show(narrowNote, narrow.matches || !!fallback);
     // Crossing to a wide viewport while only the list is showing: start the 3D view for the first time.
     if (!narrow.matches && scene?.getMode?.() === 'fallback') scene.retry();
     layoutInspector();
@@ -210,15 +215,18 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
     root.dataset.connection = live ? 'live' : 'reconnecting';
     connection.dataset.s = status;
     txt(connection.lastElementChild, CONNECTION_LABELS[status] || status);
-    show(reconnect, !live);
+    reconnect.dataset.s = status;
+    show(reconnect, status === 'reconnecting' || status === 'down');
     show(reconnectRetry, status === 'down');
+    const message = status === 'down' ? 'HUD server not answering' : 'Connection lost · reconnecting';
+    txt(reconnectText, message + (receivedAt === null ? '' : ' · showing last known state') + ' · live actions paused');
     lastAt = receivedAt;
     tickConnection();
   }
   function tickConnection() {
     if (reconnect.hidden) return;
-    const age = lastAt === null ? '' : ' · last update ' + Math.max(0, Math.round((Date.now() - lastAt) / 1000)) + 's ago';
-    txt(reconnectText, (store.getConnection().status === 'down' ? 'HUD server not answering' : 'Reconnecting') + age + ' · showing last known state · live actions paused');
+    show(reconnectAge, lastAt !== null);
+    if (lastAt !== null) txt(reconnectAge, 'Last update ' + Math.max(0, Math.round((Date.now() - lastAt) / 1000)) + 's ago');
   }
 
   // ---- attention row, warnings, away summary ---------------------------------------------------------------------------
@@ -229,21 +237,13 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
     alerts = null; discreetAttention = null;
     if (discreet.get()) {
       const text = h('span', { class: 'cp-attn-d-t' });
-      const button = h('button', { class: 'btn', type: 'button', text: 'Inspect oldest', on: { click: () => {
-        const oldest = oldestWaiting(store.getSnapshot());
-        if (oldest) selectEntity(oldest.id);
-      } } });
-      const el = h('div', { class: 'cp-attn-d', role: 'status', hidden: true }, glyph('needs'), text, button);
+      const el = h('div', { class: 'cp-attn-d', role: 'status', hidden: true }, glyph('needs'), text);
       discreetAttention = { el, text };
       attention.append(el);
     } else {
       alerts = banners({ jump: (id, agentId) => selectEntity(id, agentId ?? null) });
       attention.append(alerts.el);
     }
-  }
-  function oldestWaiting(snapshot) {
-    return (snapshot?.sessions || []).filter(session => session.status === 'needs-you' && session.needsYou)
-      .sort((a, b) => a.needsYou.since - b.needsYou.since)[0] || null;
   }
   function drawAttention(snapshot) {
     if (!snapshot) return;
@@ -403,14 +403,15 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   }
   function openExitSheet() {
     const reveal = h('button', { class: 'btn', type: 'button', text: 'Return to dashboard and reveal details', on: { click: () => { discreet.set(false); closeExitSheet(false); actions.leaveView(); } } });
-    const stay = h('button', { class: 'btn', type: 'button', text: 'Stay discreet', on: { click: () => closeExitSheet(true) } });
+    const stay = h('button', { class: 'btn', type: 'button', autofocus: true, text: 'Stay discreet', on: { click: () => closeExitSheet(true) } });
     exitSheet.replaceChildren(h('h2', { id: 'cp-exit-h', class: 'label', text: 'Discreet display is on' }),
-      h('p', { text: 'The dashboard shows project names, titles and conversation.' }), h('div', { class: 'cp-exit-actions' }, reveal, stay));
+      h('p', { id: 'cp-exit-d', text: 'The dashboard shows project names, titles and conversation.' }), h('div', { class: 'cp-exit-actions' }, reveal, stay));
     exitSheet.hidden = false;
-    stay.focus({ preventScroll: true });
+    exitSheet.showModal();
   }
   function closeExitSheet(focus) {
-    if (exitSheet.hidden) return false;
+    if (!exitSheet.open) return false;
+    exitSheet.close();
     exitSheet.hidden = true;
     exitSheet.replaceChildren();
     if (focus) exit.focus({ preventScroll: true });
@@ -471,6 +472,7 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
   lifetime.listen(exitSheet, 'keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); closeExitSheet(true); }
   });
+  lifetime.listen(exitSheet, 'cancel', event => { event.preventDefault(); closeExitSheet(true); });
 
   applyDiscreet();
   applyNarrow();
