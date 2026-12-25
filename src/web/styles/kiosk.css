@@ -2,10 +2,15 @@
 .kiosk body { font-size: 18px; line-height: 26px; }
 .kiosk .top-tools, .kiosk .p-sess .seg, .kiosk .tk-collapse { display: none; }
 .kiosk .label { font-size: 14px; line-height: 19px; }
+.kiosk .wq-count .label { font-size: 11px; line-height: 16px; }
 .kiosk :is(.pt, .ps, .card-title, .plan-t, .ban-t, .ban-r) { font-size: 18px; line-height: 24px; }
+.kiosk .plan-p { flex-basis: 12ch; }
 .kiosk .clock-t { font-size: 22px; }
 .kiosk .nl1, .kiosk .nl2 { font-size: 13px; }
-.kiosk .net-pin { width: min(500px, 100%); max-height: 100%; overflow-y: auto; }
+.kiosk .net-pin { width: min(500px, 100%); max-height: 100%; }
+.kiosk .net-pin:not([hidden]) { display: flex; flex-direction: column; }
+.kiosk .net-pin > .card { flex: 0 1 auto; min-height: 0; overflow-y: auto; }      /* the card scrolls; Unpin stays in view */
+.kiosk .net-pin > .pin-bar { flex: none; }
 .kiosk .ban { flex-shrink: 0; }
 .kiosk .tk { font-size: 16px; }
 @media (min-width: 1440px) {

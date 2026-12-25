@@ -52,10 +52,13 @@ button.warning-text:hover { text-decoration: underline; }
 .project-button:hover, .project-button[aria-pressed=true] { color: var(--arc); text-decoration: underline; text-underline-offset: 3px; }
 .focus-clear { flex: 0 1 auto; color: var(--arc); border-color: var(--arc-35); }
 .focus-clear .ic, .window-link .ic { flex: none; }
+.card .chip:is(a, button) { position: relative; }
+.card .chip:is(a, button)::after { content: ""; position: absolute; inset: -4px 0; }
+.project-button { position: relative; }
+.project-button::after { content: ""; position: absolute; inset: -4px 0; }
+.warning button.warning-text { min-height: 28px; }
 .window-link { text-decoration: none; color: var(--arc); border-color: var(--arc-35); }
 .window-link:hover { background: var(--arc-15); }
-.cr-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.cr-title-line .window-link { padding: 0 3px; }
 .conn { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: 44px; padding: 4px 12px; background: rgba(40, 26, 6, .92); border: 1px solid rgba(255, 181, 71, .5); color: var(--amber); }
 .conn[data-s=down] { background: rgba(40, 8, 14, .92); border-color: rgba(255, 77, 94, .5); color: var(--alert); }
 .conn .mono { color: var(--ink-2); font-size: 11px; }

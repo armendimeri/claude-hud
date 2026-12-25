@@ -1,10 +1,10 @@
 import { EASE, easeOut } from './animation.mjs';
 import { h, s, setAttr, setData, show, txt } from './dom.mjs';
 import { agentName, agentPrefix, ctxLevel, fmtAge, fmtPct, fmtTok, plural, provLetter, provName, shortModel, toolIcon } from './format.mjs';
-import { headline } from '../data/selectors.mjs';
+import { headline, subState } from '../data/selectors.mjs';
 import { arcD, ellArc, hexPts, placeFlow } from './geometry.mjs';
 import { projectLabel, shownSessions, viewStatus, workText } from './sessions.mjs';
-import { GLYPHS, STATUS, icon, statusTag } from './status.mjs';
+import { GLYPHS, STATUS, glyph, icon, statusTag } from './status.mjs';
 
 const SWEEP_MS = 8000;
 let netSeq = 0;
@@ -19,14 +19,17 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
   const hub = h('div', { class: 'net-hub' }, h('span', { class: 'hub-ring' }), h('span', { class: 'hub-core' }), hubLabel);
   const layer = h('div', { class: 'net-nodes', role: 'group', 'aria-label': 'Agent network: who started whom. Arrow keys move between agents, Enter pins one, Escape unpins.' });
   const empty = h('div', { class: 'net-empty', hidden: true }, h('span', { class: 'label', text: 'No active sessions' }), h('span', { text: ' · systems nominal' }));
-  const legend = h('div', { class: 'net-legend label', 'aria-hidden': 'true', hidden: true },
-    h('span', {}, h('i', { class: 'dash' }), 'Running'), h('span', {}, h('i', { class: 'dbl' }), 'Launched by'),
-    h('span', { text: 'Size = tokens' }), h('span', { text: 'Ring = context' }), h('span', { text: 'A / B / O = Anthropic / Bedrock / OpenAI' }));
+  // The key lists only what is on the map now. The map keeps `foot` px free for it, so it never sits on a node or a label;
+  // a narrow or short map shows a "Key" button instead and opens the list over the map.
+  const legend = h('div', { class: 'net-legend label', id: uid + '-key', 'aria-hidden': 'true', hidden: true });
+  const keyButton = h('button', { class: 'chip net-key', type: 'button', 'aria-expanded': 'false', 'aria-controls': uid + '-key', hidden: true,
+    on: { click: () => { keyOpen = !keyOpen; showLegend(); } } }, 'Key');
+  let keyOpen = false, legendSig = '', foot = 0;
   const readout = h('div', { class: 'net-readout', hidden: true }), readBox = h('div', { class: 'tip-b cutbox' });
   readout.append(readBox);
   const pinBox = h('div', { class: 'net-pin', hidden: true });
   const flowLayer = h('div', { class: 'net-flows', 'aria-hidden': 'true' });
-  const el = h('div', { class: 'net' }, sweep, svg, flowLayer, hub, layer, empty, legend, readout, pinBox);
+  const el = h('div', { class: 'net' }, sweep, svg, flowLayer, hub, layer, empty, legend, keyButton, readout, pinBox);
   const nodes = new Map(), edges = new Map(), expanded = new Set();
   let W = 0, H = 0, data = null, cx = {}, hubXY = { x: 0, y: 0 }, drawn = false, tween = 0, sweepAnim = null;
   let pinnedId = null, pinFor = null, pinCard = null, autoPin = null, hoverId = null, rovingId = null, groupSig = '', ringSig = '';
@@ -38,8 +41,40 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
   });
   lifetime.onClose(motion.on(() => retime(true)));
 
+  const wide = () => W >= 560;
+  let inset = 0;   // room kept on the right for the TV view's pinned card, so it covers no node
+  const keyInline = () => wide() && H >= 400;
+  function showLegend() {
+    const any = nodes.size > 0 && !pinnedId;
+    show(keyButton, any && !keyInline()); setAttr(keyButton, 'aria-expanded', String(keyOpen));
+    show(legend, any && (keyInline() || keyOpen)); legend.classList.toggle('open', !keyInline());
+  }
+  function drawLegend(items) {
+    const states = new Map(), letters = new Map();
+    for (const i of items) {
+      if (i.kind === 'sat') continue;
+      const [shape, word, color] = STATUS[lookOf(i)] || STATUS.unknown;
+      if (!states.has(shape)) states.set(shape, [lookOf(i) === 'agents' ? 'Running' : word, color]);
+      letters.set(provLetter(i.x.provider), provName(i.x.provider));
+    }
+    const ids = new Set(items.map(i => i.id)), launched = items.some(i => i.kind === 'session' && ids.has(i.x.startedBy));
+    const sig = JSON.stringify([[...states], [...letters], launched, keyInline()]);
+    if (sig !== legendSig) {
+      legendSig = sig;
+      legend.replaceChildren(...[...states].map(([shape, [word, color]]) => { const g = glyph(shape); g.classList.remove('spin'); return h('span', {}, h('span', { class: 'net-key-g c-' + color }, g), word); }),
+        ...(launched ? [h('span', {}, h('i', { class: 'dbl' }), 'Launched by')] : []),
+        h('span', { text: 'Size = tokens' }), h('span', { text: 'Ring = context' }),
+        ...[...letters].map(([letter, name]) => h('span', {}, h('b', { text: letter }), name)));
+    }
+    if (!keyInline()) foot = items.length ? 28 : 0;
+    else if (!items.length) foot = 0;
+    else if (!pinnedId || !foot) { show(legend, true); legend.classList.remove('open'); foot = legend.offsetHeight + 8; }
+    el.style.setProperty('--foot', foot + 'px');
+  }
+
   // Items: sessions (depth 0) and their subagents. A parent keeps its 3 newest finished subagents in view and folds
-  // older ones into a numbered satellite, so its tree stays close to it; above 40 nodes every finished one folds.
+  // older ones into a numbered satellite, so its tree stays close to it; above 40 nodes (fewer on a small map) every
+  // finished one folds. A failed one never folds.
   function graph(sessions) {
     const shown = shownSessions(sessions, now());
     if (!shown.some(x => x.status !== 'ended')) return [];
@@ -53,17 +88,17 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     for (const i of items) { let d = 0, p = i, g = 0; while (p && p.kind === 'sub' && g++ < 10) { d++; p = byId.get(p.parent); } i.depth = d; }
     const kids = new Map();
     for (const i of items) if (i.parent) { if (!kids.has(i.parent)) kids.set(i.parent, []); kids.get(i.parent).push(i); }
-    const allDone = id => (kids.get(id) || []).every(k => k.state === 'done' && allDone(k.id));
-    const keep = items.length > 40 ? 0 : 3, drop = new Set(), sats = [];
+    const allDone = id => (kids.get(id) || []).every(k => k.state === 'done' && k.x.outcome !== 'failed' && allDone(k.id));
+    const keep = items.length > Math.min(40, W * H / 9000) ? 0 : 3, drop = new Set(), sats = [];
     for (const p of items) {
       if (expanded.has(p.id)) continue;
-      const done = (kids.get(p.id) || []).filter(k => k.kind === 'sub' && k.state === 'done' && allDone(k.id)).sort((a, b) => (b.x.endedAt || 0) - (a.x.endedAt || 0));
+      const done = (kids.get(p.id) || []).filter(k => k.kind === 'sub' && k.state === 'done' && k.x.outcome !== 'failed' && allDone(k.id)).sort((a, b) => (b.x.endedAt || 0) - (a.x.endedAt || 0));
       const fold = done.slice(keep);
       if (fold.length < 2) continue;
-      let count = 0;
-      const mark = k => { drop.add(k.id); count++; for (const kk of kids.get(k.id) || []) mark(kk); };
+      let count = 0, word = 'finished';
+      const mark = k => { drop.add(k.id); count++; if (k.x.outcome) word = 'ended'; for (const kk of kids.get(k.id) || []) mark(kk); };
       fold.forEach(mark);
-      sats.push({ id: 'sat:' + p.id, kind: 'sat', parent: p.id, session: p.session || p.id, depth: p.depth + 1, state: 'sat', count, tokens: 0, startedAt: Infinity, x: null });
+      sats.push({ id: 'sat:' + p.id, kind: 'sat', parent: p.id, session: p.session || p.id, depth: p.depth + 1, state: 'sat', count, word, tokens: 0, startedAt: Infinity, x: null });
     }
     if (drop.size) items = items.filter(i => !drop.has(i.id)).concat(sats.filter(t => !drop.has(t.parent)));   // a satellite folded into its parent's goes too
     return items;
@@ -86,7 +121,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     const total = G.reduce((n, g) => n + g.w, 0) || 1;
     const gap = G.length > 1 ? Math.min(14, 60 / G.length) : 0, avail = 360 - gap * G.length;
     const maxDepth = items.reduce((m, i) => Math.max(m, i.depth), 0);
-    const S0 = Math.max(80, Math.min(W - 160, H - 128) / 2);
+    const S0 = Math.max(80, Math.min(W - inset - 160, H - 128) / 2);
     const R0 = maxDepth === 0 ? 1 : Math.min(0.6, Math.max(0.46, sessions.length * 40 / (2 * Math.PI * S0)));
     const ring = d => maxDepth === 0 ? 1 : R0 + d * ((1 - R0) / maxDepth);
     // Children fan out only as far as they need (about 64 px of their ring per leaf), so a tree stays next to its parent.
@@ -113,11 +148,11 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     for (const i of items) { const t = i.theta * Math.PI / 180; i.ux = Math.sin(t) * i.ring; i.uy = -Math.cos(t) * i.ring; }
     let x0 = 0, x1 = 0, y0 = 0, y1 = 0;
     for (const i of items) { x0 = Math.min(x0, i.ux); x1 = Math.max(x1, i.ux); y0 = Math.min(y0, i.uy); y1 = Math.max(y1, i.uy); }
-    const padX = W < 520 ? 56 : 96, padY = H < 300 ? 48 : 76, bottom = W >= 560 ? 24 : 0;
-    let sx = (W - 2 * padX) / Math.max(x1 - x0, 0.5), sy = (H - 2 * padY - bottom) / Math.max(y1 - y0, 0.5);
+    const padX = W - inset < 520 ? 56 : 96, padY = H < 300 ? 48 : 76, bottom = foot;
+    let sx = (W - inset - 2 * padX) / Math.max(x1 - x0, 0.5), sy = (H - 2 * padY - bottom) / Math.max(y1 - y0, 0.5);
     const sMin = Math.min(sx, sy), sMax = maxDepth === 0 ? Math.max(120, Math.min(220, Math.min(W, H) * 0.4)) : Math.min(W, H) * 0.8;
     sx = Math.min(sx, sMin * 1.7, sMax * 1.7); sy = Math.min(sy, sMin * 1.7, sMax);
-    const ox = W / 2 - (x0 + x1) / 2 * sx, oy = (H - bottom) / 2 - (y0 + y1) / 2 * sy;
+    const ox = (W - inset) / 2 - (x0 + x1) / 2 * sx, oy = (H - bottom) / 2 - (y0 + y1) / 2 * sy;
     for (const i of items) { i.px = ox + i.ux * sx; i.py = oy + i.uy * sy; }
     hubXY = { x: ox, y: oy };
     let dmin = Infinity;
@@ -126,7 +161,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
       for (let q = p + 1; q < items.length; q++) dmin = Math.min(dmin, Math.hypot(A.px - items[q].px, A.py - items[q].py));
     }
     // Size = tokens: a square-root scale over a 3× range, so every token counts and the busiest agent is the biggest.
-    const rMax = Math.max(14, Math.min(34, dmin * 0.4)), rMin = Math.max(7, rMax / 3);
+    const rMax = Math.max(10, Math.min(34, dmin * 0.4)), rMin = Math.max(7, rMax / 3);
     const tMax = Math.max(1, ...items.map(i => i.tokens));
     for (const i of items) {
       i.r = i.kind === 'sat' ? rMin + 3 : rMin + (rMax - rMin) * Math.sqrt(Math.min(1, i.tokens / tMax));
@@ -140,10 +175,11 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
   const CHAR = { body: 6.1, mono: 6.7, label: 6.9 };
   function labelText(i, mode) {
     const x = i.x;
-    if (i.kind === 'sat') return ['', 'finished'];
+    if (i.kind === 'sat') return ['', i.word];
     const pct = x.context ? fmtPct(x.context.pct) : 'ctx —', tok = fmtTok(headline(x.tokens));
     if (mode === 'min') return ['', pct];
     const name = i.kind === 'session' ? (x.title || x.name || 'Untitled') : (x.type || 'agent');
+    if (mode === 'name') return [name.length > 14 ? name.slice(0, 13).trimEnd() + '…' : name, ''];
     if (mode === 'short') return [name.length > 18 ? name.slice(0, 17).trimEnd() + '…' : name, `${pct} · ${tok}`];
     const meta = `${agentPrefix(x.agent)}${shortModel(x.model) || 'model ?'} · ${pct} · ${tok}`;
     if (mode === 'meta') return ['', meta];
@@ -151,7 +187,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
   }
   function labelBox(i, side, l1, l2) {
     const w = Math.max(l1 ? Math.min(180, l1.length * (i.kind === 'session' ? CHAR.body : CHAR.label)) : 0, Math.min(180, l2.length * CHAR.mono)) + 6;
-    const hgt = (l1 ? 16 : 0) + 16, R = i.r + 14;
+    const hgt = (l1 ? 16 : 0) + (l2 ? 16 : 0), R = i.r + 14;
     if (side === 'b') return { x0: i.px - w / 2, x1: i.px + w / 2, y0: i.py + R, y1: i.py + R + hgt };
     if (side === 't') return { x0: i.px - w / 2, x1: i.px + w / 2, y0: i.py - R - hgt, y1: i.py - R };
     if (side === 'r') return { x0: i.px + R, x1: i.px + R + w, y0: i.py - hgt / 2, y1: i.py + hgt / 2 };
@@ -164,12 +200,12 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     placed.push({ x0: hubXY.x - hw, x1: hubXY.x + hw, y0: hubXY.y + 26, y1: hubXY.y + 44 }, { x0: hubXY.x - 24, x1: hubXY.x + 24, y0: hubXY.y - 24, y1: hubXY.y + 24 });
     const discs = items.map(i => ({ id: i.id, x0: i.px - i.r - 9, x1: i.px + i.r + 9, y0: i.py - i.r - 9, y1: i.py + i.r + 9 }));
     const prio = i => i.state === 'needs-you' ? 0 : i.kind === 'session' ? (i.state === 'busy' || i.state === 'agents' ? 1 : i.state === 'idle' ? 2 : 6) : i.kind === 'sub' ? (i.state === 'running' ? 3 : 4) : 5;
-    const inPanel = b => b.x0 >= 2 && b.x1 <= W - 2 && b.y0 >= 2 && b.y1 <= H - (W >= 560 ? 26 : 2);
+    const inPanel = b => b.x0 >= 2 && b.x1 <= W - inset - 2 && b.y0 >= 2 && b.y1 <= H - foot - 2;
     for (const i of items.slice().sort((a, b) => prio(a) - prio(b) || b.r - a.r)) {
       const r = nodes.get(i.id), outward = i.py < hubXY.y - 4 ? 't' : 'b', other = outward === 't' ? 'b' : 't';
       const horiz = i.px < hubXY.x ? ['l', 'r'] : ['r', 'l'];
       // a name says what is running, so it comes before the model line; crowded nodes get a short name or just the number
-      const modes = i.kind === 'sat' ? ['meta'] : !L.crowded || i.state === 'needs-you' ? ['full', 'short', 'meta', 'min'] : i.kind === 'session' || i.state === 'running' ? ['short', 'min'] : ['min'];
+      const modes = i.kind === 'sat' ? ['meta'] : i.state === 'needs-you' ? ['full', 'short', 'name'] : !L.crowded ? ['full', 'short', 'meta', 'min'] : i.kind === 'session' || i.state === 'running' ? ['short', 'min'] : ['min'];
       const sides = [outward, ...horiz, other];
       const prev = r && r.lbl ? [[r.lbl.mode, r.lbl.side]] : [];
       let pick = null;
@@ -181,7 +217,12 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
       };
       for (const [m, sd] of prev) if (tryIt(m, sd)) break;   // stable: keep last frame's placement while it still fits
       if (!pick) outer: for (const m of modes) for (const sd of sides) if (tryIt(m, sd)) break outer;
-      if (!pick && i.state === 'needs-you') { const [l1, l2] = labelText(i, 'min'); pick = { mode: 'min', side: outward, l1, l2, b: labelBox(i, outward, l1, l2) }; }
+      if (!pick && i.state === 'needs-you') {      // what needs you always has its name: the side that covers the least
+        const [l1, l2] = labelText(i, 'name');
+        const cost = b => (inPanel(b) ? 0 : 100) + 10 * placed.filter(p => overlaps(p, b)).length + discs.filter(d => d.id !== i.id && overlaps(d, b)).length;
+        const side = sides.map(sd => [sd, cost(labelBox(i, sd, l1, l2))]).reduce((a, b) => b[1] < a[1] ? b : a)[0];
+        pick = { mode: 'name', side, l1, l2, b: labelBox(i, side, l1, l2) };
+      }
       if (!pick) { i.lbl = { mode: 'none', side: outward, l1: '', l2: '' }; continue; }   // no room: no label, and no ring without its number
       placed.push(pick.b);
       i.lbl = pick;
@@ -202,11 +243,12 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     btn.addEventListener('click', () => { if (r.item.kind === 'sat') { expanded.add(r.item.parent); render(); } else togglePin(r.id); });
     return r;
   }
-  const FACE_GLYPH = { 'needs-you': 'needs', busy: 'busy', idle: 'idle', ended: 'ended', agents: 'running', running: 'running', done: 'done' };
+  const FACE_GLYPH = { 'needs-you': 'needs', busy: 'busy', idle: 'idle', ended: 'ended', agents: 'running', running: 'running', done: 'done', asleep: 'asleep', stopped: 'ended', failed: 'failed' };
+  const lookOf = i => i.kind === 'sub' ? subState(i.x) : i.state;     // layout and folding only need running or done
   function drawFace(r, i) {
     const R = Math.round(i.r * 2) / 2, x = i.x, prov = x ? x.provider : null, ringOn = !i.lbl || i.lbl.mode !== 'none';
     const pct = x && x.context && ringOn ? x.context.pct : null;
-    const sig = [R, i.state, i.kind, pct == null ? '-' : Math.round(pct), prov, i.count || 0, ringOn].join('|');
+    const sig = [R, lookOf(i), i.kind, pct == null ? '-' : Math.round(pct), prov, i.count || 0, ringOn].join('|');
     if (sig === r.sig) return;
     const oldR = r.rad; r.sig = sig; r.rad = R;
     const pad = 18, S = 2 * (R + pad), half = R + 6;
@@ -227,7 +269,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     else {
       // the status shape sits in the centre, the same glyph as on the cards
       const gs = Math.max(9, Math.min(18, R * 0.9)), g = s('g', { class: 'nf-glyph', transform: `translate(${-gs / 2} ${-gs / 2}) scale(${gs / 16})` });
-      for (const [t, a] of GLYPHS[FACE_GLYPH[i.state] || 'idle']) g.append(s(t, Object.assign({ 'vector-effect': 'non-scaling-stroke' }, a)));
+      for (const [t, a] of GLYPHS[FACE_GLYPH[lookOf(i)] || 'idle']) g.append(s(t, Object.assign({ 'vector-effect': 'non-scaling-stroke' }, a)));
       k.push(g);
       // provider: a one-letter tag on the rim
       const tx = R * 0.74 + 4, ty = -R * 0.74 - 4;
@@ -255,14 +297,14 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
   }
   function nodeLabel(i) {
     const x = i.x;
-    if (i.kind === 'sat') return `${plural(i.count, 'finished subagent', 'finished subagents')}, folded. Enter expands them.`;
+    if (i.kind === 'sat') return `${plural(i.count, i.word + ' subagent', i.word + ' subagents')}, folded. Enter expands them.`;
     const who = i.kind === 'session' ? `Session in ${x.project || 'an unknown project'}: ${x.title || x.name || 'untitled'}` : `Subagent ${x.type || ''}: ${x.description || ''}`;
-    return `${who}. ${agentName(x.agent)}. ${(STATUS[i.state] || STATUS.unknown)[1]}. ${shortModel(x.model) || 'Model unknown'} on ${provName(x.provider)}. ${fmtTok(headline(x.tokens))} tokens. Context ${x.context ? fmtPct(x.context.pct) : 'unknown'}.`;
+    return `${who}. ${agentName(x.agent)}. ${(STATUS[lookOf(i)] || STATUS.unknown)[1]}. ${shortModel(x.model) || 'Model unknown'} on ${provName(x.provider)}. ${fmtTok(headline(x.tokens))} tokens. Context ${x.context ? fmtPct(x.context.pct) : 'unknown'}.`;
   }
   function nodeCard(i) {
     const x = i.x;
-    if (i.kind === 'sat') return h('div', { class: 'tc' }, h('div', { class: 'tc-t', text: plural(i.count, 'finished subagent', 'finished subagents') }), h('div', { class: 'tc-n', text: 'Folded to keep the network readable. Click to expand.' }));
-    const tag = statusTag(); tag.set(i.state);
+    if (i.kind === 'sat') return h('div', { class: 'tc' }, h('div', { class: 'tc-t', text: plural(i.count, i.word + ' subagent', i.word + ' subagents') }), h('div', { class: 'tc-n', text: 'Folded to keep the network readable. Click to expand.' }));
+    const tag = statusTag(); tag.set(lookOf(i));
     const t = x.tokens || {}, tool = x.currentTool, end = x.endedAt || null, work = workText(x.work, cx.plans);
     const activity = activityLine(); activity.set(x.pulse, x.turn);
     return h('div', { class: 'tc' },
@@ -460,7 +502,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
   // corner away from the node first, so the lit path to the hub stays in view.
   function dock(r, w, hh, spots) {
     const avoid = [...nodes.values()].filter(n => n === r || n.state === 'needs-you').map(n => ({ x0: n.tx - n.rad - 12, x1: n.tx + n.rad + 12, y0: n.ty - n.rad - 12, y1: n.ty + n.rad + 12 }));
-    const away = r.tx > W / 2 ? 'left' : 'right', near = away === 'left' ? 'right' : 'left', bottom = W >= 560 ? 28 : 0;
+    const away = r.tx > W / 2 ? 'left' : 'right', near = away === 'left' ? 'right' : 'left', bottom = foot;
     const box = ([sx, sy]) => { const x0 = sx === 'left' ? 0 : W - w, y0 = sy === 'top' ? 0 : H - bottom - hh; return { x0, x1: x0 + w, y0, y1: y0 + hh }; };
     const hits = sp => avoid.filter(a => overlaps(a, box(sp))).length;
     return spots.map(([a, y]) => [a === 'away' ? away : near, y]).reduce((b, sp) => hits(sp) < hits(b) ? sp : b);
@@ -477,10 +519,10 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
     highlight();
   }
   function togglePin(id) { if (pinnedId === id) unpin(); else { pinnedId = id; show(readout, false); fillPin(); highlight(); } }
-  function unpin() { pinnedId = null; pinFor = null; pinCard = null; pinBox.replaceChildren(); show(pinBox, false); show(legend, W >= 560 && nodes.size > 0); highlight(); }
+  function unpin() { pinnedId = null; pinFor = null; pinCard = null; pinBox.replaceChildren(); show(pinBox, false); showLegend(); highlight(); }
   function fillPin() {
     const r = nodes.get(pinnedId); if (!r) { unpin(); return; }
-    const i = r.item; show(pinBox, true); show(legend, false);
+    const i = r.item; show(pinBox, true); showLegend();
     if (pinFor !== pinnedId) {
       pinFor = pinnedId;
       const close = h('button', { class: 'btn', type: 'button' }, icon('close'), 'Unpin');
@@ -492,7 +534,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
       pinBox.replaceChildren(pinCard.el, h('div', { class: 'pin-bar' }, toCards, close));
     }
     if (i.kind === 'session') pinCard.update(i.x, cx); else pinCard.update(i);
-    const [x] = dock(r, pinBox.offsetWidth, pinBox.offsetHeight, [['away', 'bottom'], ['near', 'bottom']]);
+    const [x] = inset ? ['right'] : dock(r, pinBox.offsetWidth, pinBox.offsetHeight, [['away', 'bottom'], ['near', 'bottom']]);
     pinBox.classList.toggle('left', x === 'left');
   }
   function roving() {
@@ -518,11 +560,19 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
 
   function render() {
     if (!data || !W || !H) return;
-    const items = graph(data), L = layout(items);
+    const items = graph(data);
+    drawLegend(items);
+    // A narrow map grows with a crowd instead of stacking its nodes; the resize draws again.
+    const tall = !wide() && items.length > 14 ? Math.min(640, 380 + (items.length - 14) * 18) + 'px' : '';
+    if (el.style.minHeight !== tall) el.style.minHeight = tall;
+    // On a wide TV the pinned card gets its own place beside the map. An Unpin gives the room back.
+    inset = W >= 800 && cx.autoPin && (cx.autoPin !== autoPin || pinnedId === autoPin) ? Math.min(516, Math.round(W * .48) + 16) : 0;
+    pinBox.style.width = inset ? inset - 16 + 'px' : '';
+    const L = layout(items);
     const singleProject = L.G.length === 1 ? L.G[0].name : null;
     txt(hubHost, (cx.host || 'This PC') + (singleProject ? ' · ' : ''));
     hubProject.set(singleProject); show(hubProject.el, !!singleProject);
-    show(empty, items.length === 0); show(legend, items.length > 0 && W >= 560 && !pinnedId);
+    show(empty, items.length === 0);
     hub.style.transform = `translate(${hubXY.x.toFixed(1)}px, ${hubXY.y.toFixed(1)}px)`;
     empty.style.top = Math.round(hubXY.y + 52) + 'px';
     drawRings(L, items.length > 0);
@@ -540,7 +590,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
         if (drawn && !motion.rm) lifetime.animate(r.btn, [{ opacity: 0, transform: 'scale(.3)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: EASE });
       }
       if (r.state === 'running' && i.state === 'done') r.pulse = true;
-      r.state = i.state; setData(r.el, 's', i.state); setData(r.el, 'project', i.project || cx.byId?.get(i.session)?.project);
+      r.state = i.state; setData(r.el, 's', i.state); setData(r.el, 'o', i.x?.outcome); setData(r.el, 'project', i.project || cx.byId?.get(i.session)?.project);
       drawFace(r, i); setSpinner(r, i); setLabel(r, i);
       const ts = toolSig(i); if (!fresh && ts && ts !== r.toolSig) spark(r); r.toolSig = ts;
       setAttr(r.btn, 'aria-label', nodeLabel(i));
@@ -550,6 +600,7 @@ export function createNetworkMap({ lifetime, motion, now, sessionCard, activityL
       if (cx.project) r.el.remove();
       else { r.el.inert = true; r.el.style.opacity = '0'; lifetime.delay(() => r.el.remove(), 300); }
     }
+    showLegend();
     syncEdges(items);
     moveAll();
     if (!drawn) retime(true);

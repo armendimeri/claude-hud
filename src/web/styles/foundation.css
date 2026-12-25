@@ -103,10 +103,13 @@ ol, ul { list-style: none; }
 .chip.warn { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
 .chip.demo { color: var(--agent); border-color: color-mix(in srgb, var(--agent) 45%, transparent); }
 button.chip:hover { border-color: var(--arc-35); color: var(--ink); }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 16px; border-radius: 16px; border: 1px solid var(--arc-35); color: var(--arc); background: var(--arc-06); font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; transition: background-color .15s, border-color .15s; }
+.skip { position: absolute; left: 24px; top: 12px; z-index: 40; background: var(--deep); }
+.skip:not(:focus) { clip-path: inset(50%); pointer-events: none; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 16px; border-radius: 24px; border: 1px solid var(--arc-35); color: var(--arc); background: var(--arc-06); font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; transition: background-color .15s, border-color .15s; }
 .btn:hover { background: var(--arc-15); }
 .seg { display: inline-flex; height: 28px; padding: 2px; border-radius: 14px; border: 1px solid var(--line); margin-left: auto; flex: none; }
-.seg button { display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 12px; color: var(--ink-2); font: 600 11px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; transition: color .2s, background-color .2s; }
+.seg button { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 12px; color: var(--ink-2); font: 600 11px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; transition: color .2s, background-color .2s; }
+.seg button::after { content: ""; position: absolute; inset: -3px 0; }
 .seg button[aria-pressed=true] { color: var(--void); background: var(--arc); }
 .seg button:not([aria-pressed=true]):hover { color: var(--ink); }
 .seg .ic { width: 14px; height: 14px; }

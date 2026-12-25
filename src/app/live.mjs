@@ -5,7 +5,7 @@ import { projectSnapshot, publicSessions } from './publish.mjs';
 import { autoInstall, isOurHook } from '../cli/hook-settings.mjs';
 import { num } from '../domain/models.mjs';
 import { ENDED_KEEP_MS, SILENT_SESSION_MS, STARTUP_MS, clearNeedsYou, createSessions, createTranscriptInfo, finishTurn, lastActivity, markNeedsYou, sessionStatus, setHookStatus, startTurn } from '../domain/sessions.mjs';
-import { createSubagents, silentSubagentAt } from '../domain/subagents.mjs';
+import { asleepAt, createSubagents, silentSubagentAt } from '../domain/subagents.mjs';
 import { createToolSummary, currentSessionTool, isObj, str } from '../domain/tools.mjs';
 import { createWindowsProcessLookup, pidAlive } from '../platform/windows-process.mjs';
 import { createClaudeRegistry } from '../sources/claude-registry.mjs';
@@ -57,6 +57,13 @@ function createLiveEngine(config, lifetime, publisher, events) {
     lifetime.signal.addEventListener('abort', () => opencode.close(), { once: true });
     lifetime.interval(poll, POLL_MS);
     externalUsageSource.start();
+    // Read the token history before anyone asks: the first scan goes through every transcript on disk. It starts late so
+    // it doesn't compete with the live view's own startup reads.
+    if (config.historyWarmMs) {
+      lifetime.timeout(() => loadUsageHistory().then(history => history.warm()).catch(error => {
+        if (!lifetime.signal.aborted) console.error('usage history warm-up failed:', error?.message || error);
+      }), config.historyWarmMs);
+    }
   }
 
   // =====================================================================================================================
@@ -125,7 +132,8 @@ function createLiveEngine(config, lifetime, publisher, events) {
     onActivity(s) { if (!s.shown || s.resumeAt) settle(s); },
     collectPrompt: addPrompt, onAgentCall, onAgentResult, onAttach: replayAgentCalls, onCwd: setCwd,
     onSubagentMeta: subagents.applyMetadata, findOrAssignSubagent: subagents.findOrAssign,
-    closeSub, onChange: scheduleState,
+    closeFromRecord: subagents.closeFromRecord, onAgentNotice: subagents.onNotice, onSubWork: subagents.noteSubWork,
+    applyNotices: subagents.applyNotices, onChange: scheduleState,
   });
   const { attachSessionTranscript } = claude;
   const codex = createCodexRollouts({
@@ -332,6 +340,15 @@ function createLiveEngine(config, lifetime, publisher, events) {
     if (first && !s.ended && at >= hudStartedAt) events.emit('needs-you', s, kind);
   }
 
+  /** Puts a silent agent to sleep. While its transcript is being read, or was not read yet, nobody knows if it is silent. */
+  function fellAsleep(s, sub, now) {
+    const t = sub.tail;
+    if (t && (t.reading || (!t.identity && now - hudStartedAt < 60_000))) return false;
+    const at = asleepAt(s, sub, now);
+    if (at !== null) closeSub(s, sub, at, 'asleep');
+    return at !== null;
+  }
+
   function poll() {
     const now = Date.now();
     registry.scan();
@@ -359,6 +376,7 @@ function createLiveEngine(config, lifetime, publisher, events) {
       const idle = sessionStatus(s, now) === 'idle';
       for (const sub of s.subs) {
         if (sub.state !== 'running') continue;
+        if (fellAsleep(s, sub, now)) continue;
         if (sub.tail) reader.read(sub.tail);
         const silentAt = silentSubagentAt(s, sub, now, idle);
         if (silentAt !== null) closeSub(s, sub, silentAt);
@@ -385,6 +403,8 @@ function createLiveEngine(config, lifetime, publisher, events) {
   }
 
   function updateSnapshot(now) {
+    // The first snapshots after a start come before the first poll: an agent that sleeps must not show as running in them.
+    for (const s of listSessions()) if (!s.ended) for (const sub of s.subs) if (sub.state === 'running') fellAsleep(s, sub, now);
     const list = publicSessions(listSessions(), now, cwd => rootFor(cwd).project, findSession);
     // Plan records are independent of session changes. The changing links go out with the board.
     const plans = planState.views();
@@ -404,14 +424,14 @@ function createLiveEngine(config, lifetime, publisher, events) {
     });
   }
 
-  // Token usage history (token-history P1): the module is loaded and scans only on the first GET /api/usage/history.
+  // Token usage history (token-history P1): loaded by the warm-up, or by the first GET /api/usage/history before it.
   let usageHistory = null;
-  function readUsageHistory() {
-    usageHistory ??= import('../sources/usage-history.mjs').then(m => m.createUsageHistory({
+  function loadUsageHistory() {
+    return usageHistory ??= import('../sources/usage-history.mjs').then(m => m.createUsageHistory({
       roots: ROOTS, codexRoots: CODEX_ROOTS, opencodeDbs: OPENCODE_DBS, redact, signal: lifetime.signal, task: lifetime.task,
-    }));
-    return usageHistory.then(history => history.read(), error => { usageHistory = null; throw error; });
+    })).catch(error => { usageHistory = null; throw error; });
   }
+  const readUsageHistory = options => loadUsageHistory().then(history => history.read(options));
 
   return {
     start, update: updateSnapshot, ingestHook, readUsageHistory,

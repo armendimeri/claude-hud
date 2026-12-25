@@ -2,12 +2,30 @@
    imported by hud.css. Uses the foundation tokens and only the 11, 13, 15 and 18 px type sizes. */
 
 /* ---- the dashboard's inspector overlay (Cards and Network) ---- */
-.insp-host { position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; width: min(400px, 100vw); overflow: hidden; background: var(--deep); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
-.insp-host:has(> .insp[data-width="wide"]) { width: min(640px, 100vw); }
-@media (max-width: 599px) { .insp-host, .insp-host:has(> .insp[data-width="wide"]) { width: 100vw; border-left: 0; } }
+.insp-host { --insp-w: 400px; position: fixed; z-index: 40; top: 56px; right: 0; bottom: 0; width: var(--insp-w); overflow: hidden; background: var(--deep); border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0, 0, 0, .5); }
+.insp-host:has(> .insp[data-width="wide"]) { --insp-w: 640px; }
+/* On a phone it is the whole screen. From 1440 px it takes the Plans column's place, so nothing is covered. Between the
+   two it lies over the page below the top bar, and the alerts make room for it. */
+@media (max-width: 599px) { .insp-host, .insp-host:has(> .insp[data-width="wide"]) { top: 0; left: 0; width: auto; border-left: 0; } }
+@media (min-width: 900px) and (max-width: 1439px) {
+  .app:has(.insp-host) > :is(.banners, .conn) { margin-right: 388px; }
+  .app:has(.insp-host .insp[data-width="wide"]) > :is(.banners, .conn) { margin-right: 628px; }
+}
+@media (min-width: 1440px) {
+  .main > .insp-host { position: static; width: auto; min-height: 0; border: 1px solid var(--line); box-shadow: none; }
+  .main:has(> .insp-host) { grid-template-columns: 320px minmax(0, 1fr) 400px; }
+  .main:has(> .insp-host) > * { grid-column: auto; }
+  .main:has(> .insp-host) > .p-plans { display: none; }
+  .main:has(> .insp-host .insp[data-width="wide"]) { grid-template-columns: minmax(0, 1fr) 640px; }
+  .main:has(> .insp-host .insp[data-width="wide"]) > .col-l { display: none; }
+}
+@media (min-width: 1880px) {
+  .main:has(> .insp-host .insp[data-width="wide"]) { grid-template-columns: 320px minmax(0, 1fr) 640px; }
+  .main:has(> .insp-host .insp[data-width="wide"]) > .col-l { display: flex; }
+}
 
 /* ---- the page ---- */
-.cockpit { position: relative; z-index: 1; display: grid; grid-template-rows: auto auto auto auto minmax(240px, 1fr) auto; grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 100vh; min-height: 100dvh; padding: 16px 24px; background: #040910; }
+.cockpit { position: relative; z-index: 1; display: grid; grid-template-rows: auto auto auto auto minmax(240px, 1fr) auto; grid-template-columns: minmax(0, 1fr); gap: 8px; height: 100vh; height: 100dvh; padding: 16px 24px; background: #040910; }
 .cockpit > .bg { z-index: -1; }
 .cockpit > .cp-bar { grid-row: 1; } .cockpit > .cp-recon { grid-row: 2; } .cockpit > .cp-attn { grid-row: 3; }
 .cockpit > .cp-away { grid-row: 4; } .cockpit > .cp-main { grid-row: 5; } .cockpit > .cp-strip { grid-row: 6; }
@@ -43,7 +61,7 @@
 .cp-bar .btn span, .cp-pre .btn span { white-space: nowrap; }
 .cp-exit { grid-area: exit; justify-self: start; }
 .cp-title { grid-area: title; justify-self: start; color: var(--ink); font: 700 13px/16px var(--f-display); letter-spacing: .16em; text-transform: uppercase; }
-.cp-title:focus-visible { outline-offset: 4px; }
+.cp-title:focus { outline: none; }      /* focused by the page so a screen reader starts here; it is not a control */
 .cp-scope { grid-area: scope; justify-self: start; height: 44px; width: min(100%, 190px); min-width: 0; padding: 0 12px; background: var(--deep); color: var(--ink); border: 1px solid var(--line); border-radius: 24px; font: 600 13px/16px var(--f-body); text-overflow: ellipsis; }
 .cp-scope:disabled { color: var(--ink-2); opacity: 1; }
 .cp-counts { grid-area: counts; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: baseline; }
@@ -65,7 +83,7 @@
 .cp-attn .banners, .cp-away .away-summary { position: static; margin: 0; }
 .cp-attn-d, .cp-attn .ban { --cp-glass: rgba(42, 12, 20, .95); --cp-hairline: rgba(255, 77, 94, .65); }
 .cp-attn-d { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 2px 12px; color: var(--alert); }
-.cp-attn .ban { background: linear-gradient(95deg, rgba(255, 77, 94, .2), transparent 45%), var(--cp-glass); clip-path: var(--cp-cut); }
+.cp-attn .ban { background: linear-gradient(95deg, rgba(255, 77, 94, .1), transparent 45%), var(--cp-glass); clip-path: var(--cp-cut); }
 .cp-attn .ban::after { background: none; border: 1px solid var(--cp-hairline); }
 .cp-attn-d-t { flex: 1; color: var(--ink); font-weight: 600; }
 

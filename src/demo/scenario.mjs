@@ -58,7 +58,7 @@ export function createDemo(mode, { unclaimedMs, stalledMs }, lifetime, publisher
     const model = o.modelRaw || pick(['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5']);
     const mi = normalizeModel(model);
     const a = { id: `a${randomUUID().replace(/-/g, '').slice(0, 16)}`, parentId, depth, description, type, model: mi.model, modelRaw: model, provider: s.provider,
-      state: o.state || 'running', background: !!o.background, startedAt: clock() - (o.age || 40) * 1000, endedAt: o.state === 'done' ? clock() - 20_000 : null,
+      state: o.state || 'running', background: !!o.background, startedAt: clock() - (o.age || 40) * 1000, endedAt: o.state === 'done' ? clock() - (o.endedAgo ?? 20) * 1000 : null, ...(o.outcome && { outcome: o.outcome, lastActivityAt: clock() - o.endedAgo * 1000 }),
       tokens: tok(0.3), context: null, currentTool: null, _ctx: rnd(5, 40) };
     if (a.state === 'running') setTool(a);
     if (o.refs || o.touched) evidence.set(a.id, { refs: o.refs, touched: o.touched });
@@ -98,6 +98,8 @@ export function createDemo(mode, { unclaimedMs, stalledMs }, lifetime, publisher
     waiter = session({ project: 'TourCMS', title: 'Booking changes: waiting on the review agent', status: 'idle', quiet: 40, branch: 'booking-changes/P4-price-check', modelRaw: 'claude-sonnet-5-5', effort: 'medium' });
     sub(waiter, waiter.id, 1, ['general-purpose', 'P4 price check for changed dates'], { age: 90, background: true });   // hud-0-3 D6: "Agents working"
     flipper = session({ project: 'ImPOS-Maui', title: 'Phone app phase 7: battery and Xiaomi autostart switches, runbook for the real-phone pass on the Samsung and the support notes for the shop owners', status: 'busy', branch: 'phone-app', modelRaw: 'us.anthropic.claude-sonnet-5-5-v1:0', scale: 2 });
+    sub(flipper, flipper.id, 1, ['general-purpose', 'Compare the autostart screens'], { age: 1500, state: 'done', outcome: 'asleep', endedAgo: 840, modelRaw: 'claude-sonnet-5-5' });
+    sub(flipper, flipper.id, 1, ['web-fetch', 'Read the battery saver docs'], { age: 1200, state: 'done', outcome: 'failed', endedAgo: 1100, modelRaw: 'claude-haiku-5-5' });
     addFeed(undefined, 'done', 'Turn finished', 'turn-finished', t0 - 6 * MINUTE_MS);
     addFeed(needs, 'needs-you', 'Permission: Bash');
     addFeed(coordinator, 'done', 'Agent done · Explore: map the change history code', 'agent-done');

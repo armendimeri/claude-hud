@@ -11,7 +11,7 @@ import { glyph, icon } from '../components/status.mjs';
 import { createTiming } from '../components/timing.mjs';
 import { createTooltip } from '../components/tooltip.mjs';
 import { createVitalsComponents, externals } from '../components/vitals.mjs';
-import { selectLastFinish, selectProject } from '../data/selectors.mjs';
+import { countSessions, selectLastFinish, selectProject } from '../data/selectors.mjs';
 
 const SCENE_URL = '../cockpit/scene.mjs';
 const SCENE_CSS = new URL('../cockpit/scene.css', import.meta.url).href;
@@ -203,9 +203,10 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
     if (!snapshot) return;
     const sessions = selectProject(snapshot.sessions, actions.getProject()).filter(session => session.status !== 'ended');
     const running = sessions.reduce((total, session) => total + (session.subagents || []).filter(agent => agent.state === 'running').length, 0);
-    txt(countCells.get('sessions'), sessions.length);
-    txt(countCells.get('working'), sessions.filter(session => session.status === 'busy').length);
-    txt(countCells.get('needs'), sessions.filter(session => session.status === 'needs-you').length);
+    const { open, busy, needs } = countSessions(sessions);
+    txt(countCells.get('sessions'), open);
+    txt(countCells.get('working'), busy);
+    txt(countCells.get('needs'), needs);
     txt(countCells.get('agents'), running);
   }
   let lastAt = null;
@@ -218,7 +219,7 @@ export function mountCockpitPage(element, { store, actions, motion, discreet, ef
     reconnect.dataset.s = status;
     show(reconnect, status === 'reconnecting' || status === 'down');
     show(reconnectRetry, status === 'down');
-    const message = status === 'down' ? 'HUD server not answering' : 'Connection lost · reconnecting';
+    const message = status === 'down' ? 'HUD server not answering · start it again with node hud.mjs' : 'Connection lost · reconnecting';
     txt(reconnectText, message + (receivedAt === null ? '' : ' · showing last known state') + ' · live actions paused');
     lastAt = receivedAt;
     tickConnection();

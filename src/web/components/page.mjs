@@ -6,6 +6,7 @@ import { createLifetime } from './lifetime.mjs';
 import { createPageEffects } from './page-effects.mjs';
 import { createMotion } from './preferences.mjs';
 import { cockpitHref, dashboardHref, resolveRoute, routeTarget } from './route.mjs';
+import { countSessions } from '../data/selectors.mjs';
 import { mountDashboard } from '../legacy-hud.mjs';
 import { viewRegistry } from '../view-registry.mjs';
 
@@ -106,7 +107,7 @@ export function mountHudPage(element, { store, transport }) {
       const ready = await loadSlot();
       if (!ready || !target.isConnected) return;
       return ready.open(selection, {
-        host: target, opener,
+        host: target, opener, backLabel: host ? undefined : 'Back to sessions',
         onClose: info => { onClose?.(info); if (!host) removeDashboardInspectorHost(); },
         focusFallback: focusFallback || (() => mounted?.focusView?.() ?? null),
       });
@@ -119,7 +120,7 @@ export function mountHudPage(element, { store, transport }) {
   function dashboardInspectorHost() {
     if (!inspectorHost) {
       inspectorHost = h('aside', { class: 'insp-host', 'aria-label': 'Session inspector' });
-      element.append(inspectorHost);
+      (element.querySelector('.app > .main') || element).append(inspectorHost);
     }
     return inspectorHost;
   }
@@ -246,6 +247,16 @@ export function mountHudPage(element, { store, transport }) {
     render();
   });
   showWaiting();
+
+  // The tab says how many sessions wait for you, so a HUD in the background is still seen. Discreet shows the number only.
+  const drawTitle = () => {
+    const waiting = countSessions(store.getSnapshot()?.sessions ?? []).needs;
+    const title = (waiting ? `(${waiting}) ${discreet.get() ? '' : 'Needs you · '}` : '') + 'Claude HUD';
+    if (document.title !== title) document.title = title;
+  };
+  lifetime.onClose(store.subscribe(update => { if (update.type === 'snapshot') drawTitle(); }));
+  lifetime.onClose(discreet.subscribe(drawTitle));
+  lifetime.onClose(() => { document.title = 'Claude HUD'; });
 
   // Escape clears the project unless an inner surface (the inspector, a drawer) already used the key.
   lifetime.listen(document, 'keydown', event => {

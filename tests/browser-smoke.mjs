@@ -5,7 +5,8 @@
 // HUD_TEST_BROWSER picks another Chromium-based browser. HUD_TEST_SCREENSHOTS overrides the capture directory.
 // HUD_TEST_GPU=1 drops --disable-gpu so the cockpit's real scene frame is drawn on the machine's graphics device (the
 // renderer Edge chose is printed). HUD_TEST_ONLY=cockpit runs only the cockpit checks; HUD_TEST_ONLY=usage runs the Usage
-// page checks (token-history P2), then the cockpit checks.
+// page checks (token-history P2), then the cockpit checks; HUD_TEST_ONLY=dashboard runs everything else. The full run is
+// `dashboard` plus `usage`, and the two can run at the same time.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -276,7 +277,7 @@ try {
     })()`, { awaitPromise: true });
     assert.deepEqual(transitions, {
       needsDismissed: true,
-      escalation: 'Dismiss warning: Context reached 90%', rearmed: true,
+      escalation: 'Dismiss warning: Claude account: Context reached 90%', rearmed: true,
       first: ['context:session:80'], steady: [], high: ['context:session:90'],
     });
     console.log('pass amber warning order, dismissal after SSE, warning rearm and one announcement per active id');
@@ -323,7 +324,7 @@ try {
     const dismiss = '.p-sess .focus-clear';
     await openHud('/?view=cards&project=TourCMS');
     assert.deepEqual(await evaluate(expression), focused, 'the URL focuses sessions, plans and feed');
-    assert.equal(await evaluate("document.querySelector('.p-sess .ps').textContent"), '1 open', 'session totals are scoped');
+    assert.equal(await evaluate("document.querySelector('.p-sess .ps').textContent"), '1 open · 1 busy', 'session totals are scoped, and a session waiting on its subagent counts as busy');
     assert.equal(await evaluate("document.querySelector('.p-plans .ps').textContent"), '3', 'plan totals include the focused project’s quiet boards');
     assert.match(await evaluate("document.querySelector('.tk-last').textContent"), /TourCMS · Turn finished/);
     await capture('project-focus', 1440, 900);
@@ -773,7 +774,8 @@ try {
     for (const { view, before, after } of result) {
       const activity = view === 'activity';
       assert.deepEqual(before, {
-        subscriptions: 2, streams: 1, observers: activity ? 0 : 4, intervals: activity ? 0 : 1,
+        // the page effects, the page title and the view
+        subscriptions: 3, streams: 1, observers: activity ? 0 : 4, intervals: activity ? 0 : 1,
         // keydown, visibilitychange, pointerover, focusin, scroll, pagehide. The page itself holds the visibility listener now.
         listeners: activity ? [1, 1, 0, 0, 0, 1] : [1, 1, 1, 1, 1, 1], selected: true,
       }, view + ' has one set of active resources');
@@ -781,7 +783,7 @@ try {
         subscriptions: 0, streams: 0, observers: 0, intervals: 0, listeners: [0, 0, 0, 0, 0, 0], children: 0,
       }, view + ' released its mounted resources');
     }
-    console.log('pass six mount/unmount cycles: one stream, the page-effects subscriber plus one view subscriber and one set of global listeners while mounted');
+    console.log('pass six mount/unmount cycles: one stream, the page-effects and page-title subscribers plus one view subscriber and one set of global listeners while mounted');
   }
 
 
@@ -882,6 +884,7 @@ try {
           days: document.querySelectorAll('.usage-days-t tbody tr').length,
           legend: document.querySelectorAll('.usage-legend li').length,
           stats: [...document.querySelectorAll('.usage-stat .label')].map(el => el.textContent),
+          tabs: [...document.querySelectorAll('.usage-tab')].map(el => [el.textContent, el.getAttribute('aria-selected')]),
           back: document.querySelector('.usage-back')?.getAttribute('href'),
           overflow: document.documentElement.scrollWidth - innerWidth,
         }))()`);
@@ -893,6 +896,7 @@ try {
         assert.equal(actual.days, 30, `${where} lists 30 days`);
         assert.equal(actual.legend, Math.min(5, history.models.length) + (history.models.length > 5 ? 1 : 0), `${where} keys the top 5 models plus Other`);
         assert.deepEqual(actual.stats, ['30-day total', 'Today', 'Daily average', 'Busiest day', 'Top model'], `${where} shows the summary`);
+        assert.deepEqual(actual.tabs, [['7 days', 'false'], ['30 days', 'true'], ['All time', 'false']], `${where} shows the three periods`);
         assert.ok(actual.back && !actual.back.includes('view='), `${where} offers the Dashboard exit`);
         assert.ok(actual.overflow <= 0, `${where} has no horizontal page scroll (by ${actual.overflow}px)`);
         assert.deepEqual(errors.slice(before), [], `${where} has no runtime exception`);
@@ -931,6 +935,27 @@ try {
       assert.equal(await evaluate(`document.querySelectorAll('.usage-col').length`), 30);
       assert.deepEqual(await evaluate(`({ timers: window.__usage.refreshTimers.size, observers: window.__usage.observers.size })`),
         { timers: 1, observers: 1 }, 'while mounted: one 5-minute refresh and one chart observer');
+
+      // The period tabs: by pointer and by arrow key, kept in the address, over a reload and out of the Dashboard link.
+      const period = () => evaluate(`(() => ({ tab: document.querySelector('.usage-tab[aria-selected="true"]').textContent, bars: document.querySelectorAll('.usage-col').length,
+        rows: document.querySelectorAll('.usage-days-t tbody tr').length, total: document.querySelector('.usage-stat .label').textContent, unit: document.querySelector('.usage-days-t thead th').textContent,
+        range: new URL(location.href).searchParams.get('range'), stops: document.querySelectorAll('.usage-tab[tabindex="0"]').length }))()`);
+      await click('.usage-tab[data-range="7d"]');
+      await until(`document.querySelectorAll('.usage-col').length === 7`, 'the 7-day tab draws 7 bars');
+      assert.deepEqual(await period(), { tab: '7 days', bars: 7, rows: 7, total: '7-day total', unit: 'Day', range: '7d', stops: 1 });
+      await evaluate(`document.querySelector('.usage-tab[aria-selected="true"]').focus()`);
+      await keyPress('ArrowLeft', 'ArrowLeft', 37);
+      await until(`document.querySelector('.usage-stat .label').textContent === 'All-time total' && document.activeElement.dataset.range === 'all'`, 'ArrowLeft wraps to All time and keeps the focus');
+      const allTime = await period();
+      assert.deepEqual([allTime.tab, allTime.unit, allTime.range], ['All time', 'Week', 'all'], 'a long history is drawn by week');
+      assert.ok(allTime.bars >= 20 && allTime.bars === allTime.rows, `all time draws ${allTime.bars} weeks`);
+      const beforeTabReload = await evaluate('performance.timeOrigin');
+      await call('Page.reload');
+      await until(`performance.timeOrigin !== ${beforeTabReload} && ${usageReady} && document.querySelector('.usage-tab[aria-selected="true"]').dataset.range === 'all'`, 'a reload keeps the period');
+      assert.ok(!(await evaluate(`document.querySelector('.usage-back').href`)).includes('range='), 'the Dashboard link drops the period');
+      await click('.usage-tab[data-range="30d"]');
+      await until(`document.querySelectorAll('.usage-col').length === 30`, 'back to 30 days');
+      console.log('pass usage period tabs by pointer, keyboard, address and reload');
 
       // "← Dashboard" unmounts cleanly.
       await click('.usage-back');
@@ -1791,7 +1816,8 @@ try {
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   let realScene = '';
   const only = process.env.HUD_TEST_ONLY || '';   // 'cockpit' runs just the cockpit checks, for quick iteration
-  for (const [name, route] of only ? [] : ROUTES) {
+  const dashboard = !only || only === 'dashboard';
+  for (const [name, route] of dashboard ? ROUTES : []) {
     for (const [width, height] of SIZES) {
       const where = `${name} at ${width}x${height}`;
       const before = errors.length;
@@ -1891,7 +1917,7 @@ try {
     }
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  if (!only) {
+  if (dashboard) {
     await checkProjectFocus();
     await checkWindowLinks();
     await checkAwaySummary();
@@ -1908,17 +1934,19 @@ try {
     await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   }
   await call('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await checkCockpitColdEntry();
-  await checkCockpitNavigation();
-  await checkCockpitRapidCycles();
-  await checkCockpitLateImports();
-  await checkCockpitFallback();
-  await checkCockpitNarrow();
-  await checkCockpitEscapeAndFocus();
-  await checkCockpitDiscreet();
-  await checkCockpitCoverage();
-  await checkCockpitPageEffects();
-  await checkCockpitSceneFrame();
+  if (only !== 'dashboard') {
+    await checkCockpitColdEntry();
+    await checkCockpitNavigation();
+    await checkCockpitRapidCycles();
+    await checkCockpitLateImports();
+    await checkCockpitFallback();
+    await checkCockpitNarrow();
+    await checkCockpitEscapeAndFocus();
+    await checkCockpitDiscreet();
+    await checkCockpitCoverage();
+    await checkCockpitPageEffects();
+    await checkCockpitSceneFrame();
+  }
   assert.deepEqual(errors, [], 'no browser runtime exceptions');
   console.log(`pass browser runtime; ${shots.length} screenshots:\n${shots.map(f => '  ' + f).join('\n')}`);
   await call('Browser.close').catch(() => {});

@@ -1,4 +1,4 @@
-/* ---- Usage page (/?view=usage): 30 days of tokens by model. DESIGN.md §8 "Usage". ---- */
+/* ---- Usage page (/?view=usage): tokens by model over 7 days, 30 days or all time. DESIGN.md §8 "Usage". ---- */
 /* Series colours: the arc and agent hues stepped down into the dark chart band, plus three hues that no status uses
    (blue, bronze, magenta), and a neutral grey for "Other". Validated with the dataviz palette script against --deep
    (#08111c), adjacent pairs in stack order: every pair CVD ΔE ≥ 11.2, normal vision ΔE ≥ 18.8, all ≥ 3:1. Status
@@ -12,19 +12,25 @@
 @media (min-width: 600px) { .usage-page { padding: 0 24px 48px; } }
 
 .usage-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.usage-back { display: inline-flex; align-items: center; min-height: 44px; color: var(--arc); font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
+.usage-back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--arc); font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; text-decoration: none; }
 .usage-back:hover { text-decoration: underline; text-underline-offset: 4px; }
 .usage-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; min-width: 0; }
 .usage-stamp { font-size: 11px; line-height: 16px; color: var(--ink-2); white-space: nowrap; }
 .usage-refresh { height: 44px; min-width: 44px; }
 .usage-refresh:disabled { cursor: progress; opacity: .7; }
 
-.usage-heading { display: grid; gap: 4px; padding: 24px 0 16px; }
+.usage-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 24px; padding: 24px 0 8px; }
 .usage-heading h1 { font: 700 24px/32px var(--f-display); letter-spacing: .08em; text-transform: uppercase; color: var(--ink); }
+.usage-tabs { display: flex; border-bottom: 1px solid var(--line); }
+.usage-tab { min-height: 44px; padding: 0 16px; color: var(--ink-2); font: 600 13px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; box-shadow: inset 0 0 0 var(--arc); transition: color .15s, box-shadow .15s; }
+.usage-tab:hover { color: var(--ink); }
+.usage-tab[aria-selected=true] { color: var(--arc); box-shadow: inset 0 -2px 0 var(--arc); }
+.usage-tab:focus-visible { outline-offset: -2px; }
+@media (max-width: 599px) { .usage-tabs { width: 100%; } .usage-tab { flex: 1; padding: 0 8px; text-align: center; } }
 .usage-period { color: var(--ink-2); font-size: 13px; line-height: 20px; }
+.usage-content { margin-top: 16px; }
 .usage-notes:empty { display: none; }
 .usage-notes li { color: var(--ink-2); font-size: 13px; line-height: 20px; }
-.usage-notes li::before { content: "· "; color: var(--ink-3); }
 
 .usage-state { padding: 24px 0; color: var(--ink-2); font-size: 15px; line-height: 24px; }
 .usage-error { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid color-mix(in srgb, var(--alert) 45%, transparent); border-left-width: 4px; background: rgba(8, 17, 28, .9); color: var(--ink); }
@@ -40,6 +46,7 @@
 .usage-stat-l { color: var(--ink-3); }
 .usage-stat-v { font: 400 24px/28px var(--f-mono); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .usage-stat-s { font: 400 11px/16px var(--f-mono); color: var(--ink-2); }
+@media (min-width: 600px) and (max-width: 1023px) { .usage-summary { grid-template-columns: repeat(6, minmax(0, 1fr)); } .usage-stat { grid-column: span 2; } .usage-stat:nth-child(-n + 2) { grid-column: span 3; } }
 @media (max-width: 599px) { .usage-summary { grid-template-columns: 1fr 1fr; gap: 12px; } .usage-stat { padding: 12px; } .usage-stat:first-child { grid-column: 1 / -1; } }
 
 /* sections: dashboard panels, sized by their content */
@@ -96,14 +103,18 @@
     linear-gradient(to right, rgba(41, 230, 255, .18), rgba(41, 230, 255, 0)) left / 12px 100% no-repeat scroll,
     linear-gradient(to left, rgba(41, 230, 255, .18), rgba(41, 230, 255, 0)) right / 12px 100% no-repeat scroll; }
 .usage-scroll:focus-visible { outline-offset: 0; }
-.usage-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.usage-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; line-height: 20px; }
 .usage-table th, .usage-table td { padding: 8px 12px 8px 0; text-align: left; white-space: nowrap; vertical-align: middle; border-bottom: 1px solid var(--arc-15); }
 .usage-table th:last-child, .usage-table td:last-child { padding-right: 0; }
+.usage-table .num + :is(th, td):not(.num) { padding-left: 12px; }      /* text after a number needs its own gutter */
+@media (max-width: 1023px) { .usage-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: #0a1520; } }      /* the row's name stays while the numbers scroll */
+@media (max-width: 599px) { .usage-models-t tbody th { white-space: normal; } .usage-model-n { width: 104px; } .usage-model-id { display: none; } }
 .usage-table thead th { font: 600 11px/16px var(--f-label); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3); border-bottom-color: var(--line); }
 .usage-table .num { text-align: right; }
 .usage-table td { color: var(--ink-2); }
 .usage-table tbody th { font-weight: 400; color: var(--ink); }
 .usage-table .usage-strong { color: var(--ink); }
+.usage-table:has(tfoot) tbody tr:last-child > * { border-bottom: 0; }
 .usage-table tfoot th, .usage-table tfoot td { color: var(--ink); border-bottom: 0; border-top: 1px solid var(--line); font-weight: 600; }
 .usage-table tr[data-empty] :is(th, td) { color: var(--ink-3); }
 .usage-model { display: flex; align-items: center; gap: 8px; }
@@ -115,5 +126,5 @@
 .usage-today { color: var(--arc); }
 .usage-dim { color: var(--ink-3); }
 
-@media (prefers-reduced-motion: reduce) { .usage-content { transition: none; } }
-@media (forced-colors: active) { .usage-seg { stroke: CanvasText; stroke-width: 1; } .usage-key, .usage-line { forced-color-adjust: none; } }
+@media (prefers-reduced-motion: reduce) { .usage-content, .usage-tab { transition: none; } }
+@media (forced-colors: active) { .usage-seg { stroke: CanvasText; stroke-width: 1; } .usage-key, .usage-line { forced-color-adjust: none; } .usage-tab[aria-selected=true] { border-bottom: 2px solid Highlight; } }

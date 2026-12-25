@@ -15,10 +15,10 @@ import { createDisplayEffects } from '../components/animation.mjs';
 import { h, s, setAttr, setData, show, txt } from '../components/dom.mjs';
 import { agentName, ctxLevel, fmtAge, fmtClock, fmtDur, fmtPct, fmtTok, plural, provName, shortModel } from '../components/format.mjs';
 import { createLifetime } from '../components/lifetime.mjs';
-import { createSessionComponents, viewStatus } from '../components/sessions.mjs';
-import { icon, statusTag } from '../components/status.mjs';
+import { createSessionComponents, viewStatus, vscodeHref } from '../components/sessions.mjs';
+import { STATUS, icon, statusTag } from '../components/status.mjs';
 import { createTiming } from '../components/timing.mjs';
-import { headline } from '../data/selectors.mjs';
+import { headline, subState } from '../data/selectors.mjs';
 
 /**
  * The reused card components, wired for the inspector: no ambient motion, its own lifetime, a clock from the store.
@@ -95,9 +95,12 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
   const attnReason = h('span', { class: 'insp-attn-reason' });
   const attnTimer = h('span', { class: 'insp-attn-timer mono' });
   const attnTool = h('p', { class: 'insp-attn-tool mono', hidden: true });
-  const whereText = h('span');
+  // Opening VS Code is a navigation, but the folder is provider text: the address is built on the press, never kept in an attribute.
+  let windowHref = null;
+  const openWindow = () => { if (windowHref) location.assign(windowHref); };
+  const whereText = h('span'), whereOpen = h('button', { class: 'insp-btn insp-attn-open', type: 'button', hidden: true, on: { click: openWindow } }, icon('window'), h('span'));
   const whereIcon = h('span', { class: 'insp-attn-icon' });
-  const where = h('p', { class: 'insp-attn-where', 'data-part': 'answer-where', hidden: true }, whereIcon, whereText);
+  const where = h('p', { class: 'insp-attn-where', 'data-part': 'answer-where', hidden: true }, whereIcon, whereText, whereOpen);
   const attn = h('div', { class: 'insp-attn', 'data-part': 'attention', role: 'group', 'aria-label': 'Needs your attention', hidden: true },
     h('p', { class: 'insp-attn-head' }, icon('alert'), attnReason, h('span', { class: 'insp-attn-wait' }, h('span', { class: 'label', text: 'Waiting' }), attnTimer)),
     attnTool, where);
@@ -119,14 +122,15 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
   }
   // Text versions of the three meters, used only when the card components are not provided.
   const fCtx = fact('ctx', 'Context'), fTok = fact('tokens', 'Tokens'), fCache = fact('cache', 'Cache read');
-  const fTurn = fact('turn', 'Turn'), fStarted = fact('started', 'Started'), fLast = fact('last', 'Last activity'), fEnded = fact('ended', 'Ended');
+  const fTurn = fact('turn', 'Turn'), fStarted = fact('started', 'Started'), fLast = fact('last', 'Last activity'), fEnded = fact('ended', 'Ended'), endedLabel = fEnded.el.firstElementChild;
   const fTools = fact('tools', 'Tools'), fType = fact('type', 'Type');
   const fBranch = fact('branch', 'Branch', { wide: true }), fFolder = fact('folder', 'Folder', { wide: true });
   // A compact icon button on the folder value's line: 32 px drawn, 44 px to hit. The copy glyph follows DESIGN §5 (24 grid, 1.5 px stroke).
   const copyIcon = () => s('svg', { class: 'ic', viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false' },
     s('rect', { x: 9, y: 9, width: 11, height: 11, rx: 2 }), s('path', { d: 'M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3' }));
   const copyButton = h('button', { class: 'insp-copy', type: 'button', 'aria-label': 'Copy folder path', on: { click: () => copy() } }, copyIcon());
-  fFolder.dd.append(copyButton);
+  const folderOpen = h('button', { class: 'insp-folder-open', type: 'button', 'aria-label': 'Open folder in VS Code', hidden: true, on: { click: openWindow } }, icon('window'));
+  fFolder.dd.append(folderOpen, copyButton);
   let folderPath = '';
   function copy() {
     // Feedback without words on the button: the glyph becomes a check and the label says what happened, for 1.5 s.
@@ -204,22 +208,22 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
   function drawLite(subs) {
     liteList.replaceChildren(...subs.map(a => h('button', { class: 'insp-sub-row', type: 'button', 'data-id': a.id },
       h('span', { class: 'label', text: a.type || 'agent' }), h('span', { class: 'insp-sub-d', text: a.description || '' }),
-      h('span', { class: 'insp-sub-s label', text: a.state === 'running' ? 'Running' : 'Done' }))));
+      h('span', { class: 'insp-sub-s label', text: STATUS[subState(a)][1] }))));
   }
   function setNow(item, entity) {
     const view = entity.kind === 'sub'
-      ? { status: item.state === 'running' ? 'busy' : 'ended', currentTool: item.state === 'running' ? item.currentTool : null, endedAt: item.endedAt, lastActivityAt: item.lastActivityAt }
+      ? { status: item.state === 'running' ? 'busy' : 'ended', currentTool: item.state === 'running' ? item.currentTool : null, outcome: item.outcome, endedAt: item.endedAt, lastActivityAt: item.lastActivityAt }
       : item;
     if (nowLine) { nowLine.set(view); scrub(nowBox); return; }
     // Text fallback, the same words as the card's now line.
     const tool = view.currentTool;
-    const state = entity.kind === 'sub' ? (item.state === 'running' ? 'running' : 'done') : viewStatus(item);
+    const state = entity.kind === 'sub' ? subState(item) : viewStatus(item);
     let line;
     if (view.status === 'needs-you') line = (item.needsYou?.reason || 'Needs you') + (item.needsYou?.since ? ' · ' + fmtDur(clock - item.needsYou.since) : '');
     else if (tool) line = [tool.name, tool.summary].filter(Boolean).join(' · ') + (tool.since ? ' · ' + fmtDur(clock - tool.since) : '');
     else if (state === 'agents') line = plural(item.agentsRunning, 'subagent running', 'subagents running');
     else if (state === 'busy' || state === 'running') line = 'Working between tools';
-    else line = state === 'ended' || state === 'done' ? 'Finished' : 'Idle';
+    else line = state === 'ended' || state === 'done' ? 'Finished' : entity.kind === 'sub' ? STATUS[state][1] : 'Idle';
     txt(nowText, line);
   }
 
@@ -245,7 +249,7 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
     current = { sessionId: session.id };
     const name = sub ? (item.description || item.type || 'Subagent') : (item.title || item.name || 'Untitled session');
     const parentName = session.title || session.name || 'Session';
-    const state = sub ? (item.state === 'running' ? 'running' : 'done') : viewStatus(item);
+    const state = sub ? subState(item) : viewStatus(item);
     lastState = state;
     setData(el, 's', sub ? (item.state === 'running' ? 'agents' : 'ended') : state);
 
@@ -262,6 +266,7 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
     txt(title, name);
     drawMeta(parentName, sub ? { sessionId: session.id, agentId: null } : null);
 
+    windowHref = sub ? null : vscodeHref(item);
     // attention strip
     const needs = !sub && item.status === 'needs-you';
     attention = needs; el.dataset.attention = String(needs);
@@ -273,8 +278,10 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
       const line = tool ? [tool.name, tool.summary].filter(Boolean).join(' · ') : '';
       txt(attnTool, line); show(attnTool, !!line);
       vscode = /vscode/i.test(item.entrypoint || '');
-      txt(whereText, answerWhere(item.entrypoint));
-      whereIcon.replaceChildren(icon(vscode ? 'window' : 'terminal'));
+      const linked = vscode && !!windowHref;
+      txt(linked ? whereOpen.lastElementChild : whereText, answerWhere(item.entrypoint));
+      show(whereOpen, linked); show(whereText, !linked); show(whereIcon, !linked);
+      if (!linked) whereIcon.replaceChildren(icon(vscode ? 'window' : 'terminal'));
       show(where, !canAnswer);
     }
 
@@ -314,11 +321,11 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
     if (item.lastActivityAt) { age(fLast.value, item.lastActivityAt, '', ' ago'); } else { age(fLast.value, null); txt(fLast.value, '—'); }
     const ended = sub ? item.state === 'done' && item.endedAt : item.endedAt;
     fEnded.show(!!ended);
-    if (ended) { txt(fEnded.value, clockHM(ended)); age(fEnded.note, ended, '· ', ' ago'); }
+    if (ended) { txt(endedLabel, !sub || !item.outcome ? 'Ended' : item.outcome === 'asleep' ? 'Asleep since' : STATUS[item.outcome][1]); txt(fEnded.value, clockHM(ended)); age(fEnded.note, ended, '· ', ' ago'); }
     fTools.show(!sub); if (!sub) txt(fTools.value, String(item.tools ?? 0));
     fBranch.show(!sub && !!item.branch); if (!sub) txt(fBranch.value, item.branch || '');
     folderPath = !sub ? (item.cwd || '') : '';
-    fFolder.show(!sub && !!folderPath); if (!sub) txt(fFolder.value, folderLabel(folderPath));
+    show(folderOpen, !!windowHref); fFolder.show(!sub && !!folderPath); if (!sub) txt(fFolder.value, folderLabel(folderPath));
 
     // activity line
     show(activityBox, !!activity && !sub);     // a subagent has no output history of its own
@@ -326,8 +333,8 @@ export function createOverview({ components = null, onSelect = () => {}, now = n
 
     // subagents
     const subs = sub ? descendants(session.subagents || [], item.id) : (item.subagents || []);
-    const running = subs.filter(a => a.state === 'running').length;
-    txt(subHead, 'Subagents' + (subs.length ? ' · ' + (running ? running + ' running' : 'all done') : ''));
+    const running = subs.filter(a => a.state === 'running').length, failed = subs.filter(a => a.outcome === 'failed').length;
+    txt(subHead, 'Subagents' + (subs.length ? ' · ' + (running ? running + ' running' : 'none running') + (failed ? ` · ${failed} failed` : '') : ''));
     show(subsBox, subs.length > 0);
     if (subKit) { subKit.update(subs, item.id, null, { runningFirst: true }); scrub(subKit.el); enableRows(); }
     else drawLite(subs);

@@ -1,10 +1,9 @@
 import { CONNECTION_LABELS } from '../components/controls.mjs';
 import { h } from '../components/dom.mjs';
 import { FEED_TAGS } from '../components/feed.mjs';
-import { statusTag } from '../components/status.mjs';
-import { selectActivityRows, selectProject } from '../data/selectors.mjs';
-
-const feedTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+import { fmtClock } from '../components/format.mjs';
+import { icon, statusTag } from '../components/status.mjs';
+import { selectActivityRows, selectProject, viewStatus } from '../data/selectors.mjs';
 
 export const activity = {
   key: 'activity',
@@ -13,7 +12,7 @@ export const activity = {
   stylesheet: new URL('../styles/activity.css', import.meta.url).href,
 
   mount(element, { store, actions }) {
-    const back = h('a', { class: 'activity-back', href: actions.dashboardUrl() }, '← Dashboard');
+    const back = h('a', { class: 'activity-back', href: actions.dashboardUrl() }, icon('back'), 'Dashboard');
     const connectionLabel = h('span');
     const connection = h('span', { class: 'activity-connection', role: 'status' }, connectionLabel);
     const retry = h('button', { type: 'button', class: 'activity-retry', text: 'Retry now', hidden: true });
@@ -74,7 +73,7 @@ export const activity = {
         const rows = selectActivityRows(snapshot, focused);
         sessionList.replaceChildren(...rows.map(({ session, work }) => {
           const status = statusTag();
-          status.set(session.status);
+          status.set(viewStatus(session));
           return h('li', { 'data-project': session.project, 'data-session': session.id },
             h('div', { class: 'activity-session-head' },
               h('h3', { text: session.title || session.name || 'Untitled session' }), status.el),
@@ -90,7 +89,7 @@ export const activity = {
         const lines = selectProject(snapshot.feed, focused);
         feedList.replaceChildren(...lines.map(line => h('li', { 'data-project': line.project },
           h('div', { class: 'activity-event-meta' },
-            h('time', { class: 'mono', text: feedTime.format(line.at) }),
+            h('time', { class: 'mono', text: fmtClock(line.at).slice(0, 5) }),
             h('span', { text: line.project || FEED_TAGS[line.kind] || line.kind })),
           h('p', { text: line.text }))));
         emptyFeed.hidden = lines.length > 0;

@@ -33,6 +33,34 @@ export function skipLargeLine(bytes) {
   return isSkippedLine(prefix);
 }
 
+const QUEUE_LINE_PREFIX = '{"type":"queue-operation"';
+const NOTICE_OPEN = '<task-notification>';
+
+/**
+ * The end notices in `content`, the text Claude Code queues for the parent when a background task ends. They are the only
+ * trace of an agent that was killed or stopped: no SubagentStop hook fires and its meta.json never says `finished`.
+ * Only text that starts with a notice counts, so a prompt that quotes one does not. Progress events have no status.
+ */
+export function taskNotices(content, at) {
+  if (typeof content !== 'string' || !content.trimStart().startsWith(NOTICE_OPEN)) return [];
+  const out = [];
+  for (const block of content.split(NOTICE_OPEN).slice(1)) {
+    const head = block.split('<summary>', 1)[0];           // the summary and result are free text
+    const id = /<task-id>([\w-]+)<\/task-id>/.exec(head)?.[1], status = /<status>(\w+)<\/status>/.exec(head)?.[1];
+    if (id && status) out.push({ id, status, at });
+  }
+  return out;
+}
+
+/** The end notice of a transcript's `queue-operation` line when it was queued, or null. Other queued text is not parsed. */
+export function taskNotice(line) {
+  if (!line.startsWith(QUEUE_LINE_PREFIX) || !line.includes(NOTICE_OPEN)) return null;
+  let j;
+  try { j = JSON.parse(line); } catch { return null; }
+  if (j.operation !== 'enqueue') return null;
+  return taskNotices(j.content, Date.parse(j.timestamp) || 0)[0] ?? null;
+}
+
 /** The model id of an `api-request` line (`params.model`), or null when the line is too long, unparsable or has none. */
 export function apiRequestModel(line) {
   if (line.length > API_REQUEST_CHAR_LIMIT) return null;

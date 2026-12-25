@@ -25,6 +25,7 @@ export function routeTarget(route, snapshot) {
 export function dashboardHref(href) {
   const url = new URL(href);
   url.searchParams.delete('view');
+  url.searchParams.delete('range');          // the Usage page's period
   return url.href;
 }
 

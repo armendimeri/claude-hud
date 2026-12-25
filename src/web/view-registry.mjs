@@ -1,6 +1,7 @@
 import { CONNECTION_LABELS } from './components/controls.mjs';
 import { h, txt } from './components/dom.mjs';
 import { createSessionList } from './components/sessions.mjs';
+import { icon } from './components/status.mjs';
 import { activity } from './views/activity.mjs';
 import { cards } from './views/cards.mjs';
 import { network } from './views/network.mjs';
@@ -11,7 +12,7 @@ const usage = {
   stylesheet: new URL('./styles/usage.css', import.meta.url).href,
 
   mount(element, context) {
-    const back = h('a', { class: 'usage-back', href: context.actions.dashboardUrl(), text: '← Dashboard' });
+    const back = h('a', { class: 'usage-back', href: context.actions.dashboardUrl() }, icon('back'), 'Dashboard');
     const status = h('p', { class: 'usage-state', role: 'status', text: 'Loading usage…' });
     const loading = h('main', { class: 'usage' }, back, status);
     let close = null;
@@ -42,7 +43,7 @@ const cockpit = {
     const controller = new AbortController();
     let impl = null;
     const exit = h('button', { class: 'btn cp-exit', type: 'button', 'aria-label': 'Return to dashboard',
-      on: { click: actions.leaveView } }, h('span', { 'aria-hidden': 'true', text: '← ' }), h('span', { text: 'Dashboard' }));
+      on: { click: actions.leaveView } }, icon('back'), h('span', { text: 'Dashboard' }));
     const connection = h('span', { class: 'cp-conn label', role: 'status' });
     const notice = h('p', { class: 'cp-pre-note', role: 'status', text: 'Loading the cockpit…' });
     const fallback = createSessionList({ store, actions, onSelect: (selection, opener) => actions.inspect(selection, { opener }) });

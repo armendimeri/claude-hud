@@ -46,7 +46,7 @@ export function createInspectorSlot({ store, client, discreet, signal = null, lo
   // has focus here, and `:focus-visible` says whether that focus came from the keyboard.
   const openedByOf = el => { try { return el?.matches?.(':focus-visible') ? 'keyboard' : 'pointer'; } catch { return 'pointer'; } };
 
-  async function open(selection, { host, opener = null, onClose = () => {}, focusFallback = null, onWidth } = {}) {
+  async function open(selection, { host, opener = null, onClose = () => {}, focusFallback = null, onWidth, backLabel } = {}) {
     if (!selection || !host || signal?.aborted) return;
     if (discreet?.get()) return;
     const key = entityKey(selection.sessionId, selection.agentId);
@@ -74,7 +74,7 @@ export function createInspectorSlot({ store, client, discreet, signal = null, lo
     closeKit();
     kit = module.createOverviewComponents?.({ now: store.getServerTime }) ?? null;
     mounted = module.mountInspector(host, {
-      selection: target, store, client: client ?? createOperatorClient(), signal, openedBy, onWidth, components: kit?.components,
+      selection: target, store, client: client ?? createOperatorClient(), signal, openedBy, onWidth, backLabel, components: kit?.components,
       getDiscreet: discreet?.get, subscribeDiscreet: discreet?.subscribe,
       restoreFocus(selected) {
         // The control that opened the inspector first; if its row was rebuilt, the row for the same entity; otherwise

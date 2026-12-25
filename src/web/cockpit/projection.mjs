@@ -22,8 +22,13 @@ export const STATE = Object.freeze({
   ended: { word: 'Ended', glyph: 'ended', color: 'dim', prio: 7 },
   sub: { word: 'Working', glyph: 'busy', color: 'agent', prio: 4 },
   'sub-done': { word: 'Done', glyph: 'done', color: 'ok', prio: 4 },
+  'sub-asleep': { word: 'Asleep', glyph: 'asleep', color: 'dim', prio: 6 },
+  'sub-stopped': { word: 'Stopped', glyph: 'ended', color: 'dim', prio: 6 },
+  'sub-failed': { word: 'Failed', glyph: 'failed', color: 'alert', prio: 4 },
   sat: { word: 'Idle', glyph: 'idle', color: 'arc', prio: 99 },
 });
+/** The STATE key an entity is shown with. Layout and folding use `state`, where every ended subagent is `sub-done`. */
+export const shownState = e => e.outcome ? 'sub-' + e.outcome : e.state;
 
 const toolText = tool => tool ? [tool.name, tool.summary].filter(Boolean).join(' · ') : null;
 
@@ -99,7 +104,7 @@ export function projectSnapshot(snapshot, { expanded = new Set(), project = null
         parentKey, sortKey: a.startedAt || 0, state: a.state === 'done' ? 'sub-done' : 'sub',
         title: [a.type, a.description].filter(Boolean).join(': ') || 'Subagent', project: s.project || 'Unknown',
         provider: a.provider || null, tool: toolText(a.currentTool), since: a.currentTool?.since ?? null, reason: null,
-        askKind: null, startedBy: null, endedAt: a.endedAt || null, sessionId: s.id, agentId: a.id,
+        askKind: null, startedBy: null, endedAt: a.endedAt || null, outcome: a.state === 'done' ? a.outcome || null : null, sessionId: s.id, agentId: a.id,
       });
     }
   }
@@ -167,7 +172,7 @@ export function projectSnapshot(snapshot, { expanded = new Set(), project = null
 
 /** The properties of one entity that change what is drawn or said. Excludes the clock and timers. */
 export function entitySignature(e) {
-  return [e.kind, e.state, e.title, e.tool, e.reason, e.askKind, e.provider, e.parentKey, e.groupKey, e.count ?? '', e.since ?? ''].join('\u0001');
+  return [e.kind, shownState(e), e.title, e.tool, e.reason, e.askKind, e.provider, e.parentKey, e.groupKey, e.count ?? '', e.since ?? ''].join('\u0001');
 }
 
 /** Compare two projections. `layout`: the set or relationships changed; `visual`: a state changed; `text`: a label changed. */
@@ -180,7 +185,7 @@ export function diffModels(a, b) {
     const old = a.byKey.get(e.key);
     if (!old) continue;
     if (old.parentKey !== e.parentKey || old.groupKey !== e.groupKey || old.kind !== e.kind) result.layout = true;
-    if (old.state !== e.state || old.count !== e.count) result.visual = true;
+    if (shownState(old) !== shownState(e) || old.count !== e.count) result.visual = true;
     if (old.title !== e.title || old.tool !== e.tool || old.reason !== e.reason || old.provider !== e.provider || old.since !== e.since) result.text = true;
   }
   const linkSig = m => m.links.map(l => l.key + '>' + l.from).join('\u0002');
@@ -191,7 +196,7 @@ export function diffModels(a, b) {
 
 /** Accessible name of an entity: the same string drives the list row, the label and the node. */
 export function accessibleName(e, alias = null) {
-  const state = STATE[e.state] || STATE.idle;
+  const state = STATE[shownState(e)] || STATE.idle;
   if (alias) return `${alias.group}, ${alias.entity}, ${state.word.toLowerCase()}${e.state === 'needs-you' ? ', waiting for you' : ''}`;
   if (e.kind === 'sat') return `${e.project}, ${e.title}, folded. Press Enter to expand`;
   const detail = e.state === 'needs-you' ? `, waiting${e.askKind === 'question' ? ' for an answer' : ''}` : e.tool ? `, ${e.tool}` : '';

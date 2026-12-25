@@ -109,9 +109,9 @@ function mountGallery(mount) {
   const VOID = rgb('#04070d'), DEEP = rgb('#08111c'), GLASS = over([16, 34, 52, .55], VOID), CARD = over([8, 17, 28, .62], GLASS), FLOAT = over([8, 17, 28, .94], GLASS);
   const tokens = [['--void', '#04070d', 'Background'], ['--deep', '#08111c', 'Panel base'], ['--glass', 'rgba(16, 34, 52, .55)', 'Panel fill, blurred'], ['--arc', '#29e6ff', 'Live, primary, focus'],
     ['--arc-35', '35%', 'Borders, glows'], ['--arc-15', '15%', 'Fills'], ['--arc-06', '6%', 'Faint washes'], ['--amber', '#ffb547', 'Working, waiting'], ['--alert', '#ff4d5e', 'Needs you, blocked, bounced'],
-    ['--ok', '#4dffa6', 'Done, handed off'], ['--agent', '#b28cff', 'Subagents'], ['--ink', '#d6f3ff', 'Text'], ['--ink-2', '68%', 'Secondary text'], ['--ink-3', '42%', 'Labels only']];
+    ['--ok', '#4dffa6', 'Done, handed off'], ['--agent', '#b28cff', 'Subagents'], ['--ink', '#d6f3ff', 'Text'], ['--ink-2', '68%', 'Secondary text'], ['--ink-3', '57%', 'Labels only']];
   const sw = tokens.map(([n, v, job]) => h('div', { class: 'swatch' }, h('span', { class: 'sw-c', style: `background:var(${n})` }), h('span', { class: 'sw-n mono', text: n }), h('span', { class: 'sw-v mono', text: v }), h('span', { class: 'sw-j', text: job })));
-  const texts = [['--ink', [214, 243, 255, 1]], ['--ink-2', [214, 243, 255, .68]], ['--ink-3 (labels)', [214, 243, 255, .42]], ['--arc', [41, 230, 255, 1]], ['--amber', [255, 181, 71, 1]], ['--alert', [255, 77, 94, 1]], ['--ok', [77, 255, 166, 1]], ['--agent', [178, 140, 255, 1]]];
+  const texts = [['--ink', [214, 243, 255, 1]], ['--ink-2', [214, 243, 255, .68]], ['--ink-3 (labels)', [214, 243, 255, .57]], ['--arc', [41, 230, 255, 1]], ['--amber', [255, 181, 71, 1]], ['--alert', [255, 77, 94, 1]], ['--ok', [77, 255, 166, 1]], ['--agent', [178, 140, 255, 1]]];
   const bgs = [['void', VOID], ['panel glass', GLASS], ['card', CARD], ['floating', FLOAT]];
   const ctab = h('table', { class: 'ctab mono' }, h('thead', {}, h('tr', {}, h('th', { text: 'text on' }), ...bgs.map(([n]) => h('th', { text: n })))),
     h('tbody', {}, ...texts.map(([n, c]) => h('tr', {}, h('th', { text: n }), ...bgs.map(([, b]) => { const r = ratio(over(c, b), b); return h('td', { class: r >= 4.5 ? 'pass' : r >= 3 ? 'large' : 'fail', text: r.toFixed(2) }); })))));
@@ -129,7 +129,7 @@ function mountGallery(mount) {
   // ---- icons, status, chips, controls ----
   section('Icons and status', 'Icons: 24-unit grid, 1.5 px stroke. Status is always a word, a shape and a colour.',
     spec('Icons', h('div', { class: 'icons' }, Object.keys(ICONS).filter(n => n !== 'slash').map(n => h('div', { class: 'icon-c' }, icon(n), h('span', { class: 'mono', text: n }))))),
-    spec('Session and subagent states', h('div', { class: 'col' }, ['needs-you', 'busy', 'agents', 'idle', 'ended', 'running', 'done'].map(st => { const g = statusTag(); g.set(st, st === 'needs-you' ? '1:35' : st === 'running' ? '0:42' : null); return g.el; }))),
+    spec('Session and subagent states', h('div', { class: 'col' }, ['needs-you', 'busy', 'agents', 'idle', 'ended', 'running', 'done', 'asleep', 'stopped', 'failed'].map(st => { const g = statusTag(); g.set(st, st === 'needs-you' ? '1:35' : st === 'running' ? '0:42' : st === 'asleep' ? '14m' : null); return g.el; }))),
     spec('Plan states', h('div', { class: 'col' }, ['todo', 'in-progress', 'handed-off', 'accepted', 'blocked', 'bounced', 'partial', 'unknown'].map(st => { const g = statusTag(); g.set(st); return g.el; }))),
     spec('Chips and badges', h('div', { class: 'row' }, (() => {
       const pa = provBadge(), pb = provBadge(), pu = provBadge(); pa.set('anthropic', 'claude-opus-5-5'); pb.set('bedrock', 'us.anthropic.claude-opus-5-5'); pu.set('unknown');
@@ -169,9 +169,14 @@ function mountGallery(mount) {
     for (let i = 0; i < 6; i++) out.push(sub({ type: 'web-fetch', description: `Finished job ${i + 1}`, state: 'done', currentTool: null, endedAt: t - (i + 1) * 60e3, startedAt: t - (i + 2) * 60e3 }));
     return out;
   })() });
+  const ways = sess({ project: 'claude-hud', title: 'Every way a subagent can end', subagents: [
+    sub({ description: 'Still working' }), sub({ description: 'Finished its task', state: 'done', currentTool: null, endedAt: t - 60e3 }),
+    ...[['asleep', 'Went silent without finishing'], ['stopped', 'Stopped before it finished'], ['failed', 'Ended with an error']].map(([outcome, description], i) =>
+      sub({ description, state: 'done', outcome, currentTool: null, startedAt: t - 30 * 60e3, endedAt: t - (14 + i) * 60e3, lastActivityAt: t - (14 + i) * 60e3 }))] });
   section('Session card', 'Comfortable cards up to 8 live sessions; above that, compact rows switch on by themselves.',
     card('Busy, with a nested subagent tree', busy), card('Needs you', needs), card('Agents working: idle, with a subagent still running', waiting), card('Idle, just finished, on Bedrock, context 92%', fresh), card('Idle, launched from the coordinator’s shell', idle), card('Ended (started by the coordinator)', ended),
     card('Long title, long branch, unknown model and context window', long), card('Subagent folding: depth over 3, more than 4 finished', deep),
+    card('Subagents: running, done, asleep, stopped, failed', ways),
     wide('Compact rows (more than 8 sessions)', rows));
 
   // ---- network ----

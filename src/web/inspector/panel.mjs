@@ -42,7 +42,7 @@ export function findEntity(snapshot, selection) {
 }
 
 export function mountInspector(host, options) {
-  const { selection, store, client, onClose = () => {}, signal: outer, getDiscreet, subscribeDiscreet, restoreFocus, onWidth, onSelect, components } = options;
+  const { selection, store, client, onClose = () => {}, signal: outer, getDiscreet, subscribeDiscreet, restoreFocus, onWidth, onSelect, components, backLabel = 'Back to map' } = options;
   const doc = host.ownerDocument;
   const lifetime = createLifetime();
   const controller = createInspectorController({ client, signal: lifetime.signal, onChange: schedule, catchUpMs: 5000 });
@@ -54,7 +54,7 @@ export function mountInspector(host, options) {
   // ---- skeleton ---------------------------------------------------------------------------------------------------
   const summary = createOverview({ components, lifetime, now: () => store.getServerTime?.() ?? 0, onSelect: selectFromOverview });
   const closeButton = h('button', { class: 'insp-close', type: 'button', 'aria-label': 'Close inspector', on: { click: () => close('close') } }, icon('close'));
-  const backButton = h('button', { class: 'insp-back', type: 'button', 'data-part': 'back', on: { click: () => close('back') } }, icon('back'), h('span', { text: 'Back to map' }));
+  const backButton = h('button', { class: 'insp-back', type: 'button', 'data-part': 'back', on: { click: () => close('back') } }, icon('back'), h('span', { text: backLabel }));
   const wideButton = h('button', { class: 'insp-wide', type: 'button', 'data-part': 'wide', 'aria-pressed': 'false',
     on: { click: () => setWidth(width === 'wide' ? 'normal' : 'wide') } }, icon('check'), h('span', { text: 'Wide' }));
   const foldButton = h('button', { class: 'insp-fold', type: 'button', 'data-part': 'fold', 'aria-expanded': 'false', hidden: true,
@@ -447,8 +447,8 @@ export function mountInspector(host, options) {
   // strip); Details (everything). Without the conversation open the overview is always whole.
   let detailsOpen = false, attentionOpen = false, wasNeeding = false;
   function renderFold() {
-    const conversationOpen = controller.opened && !controller.pairing;
-    const folded = conversationOpen && !detailsOpen && !attentionOpen;
+    const conversationOpen = controller.opened;     // pairing too: its form must be in view without scrolling
+    const folded = conversationOpen && !detailsOpen && (!attentionOpen || !!controller.pairing);
     const more = !conversationOpen || detailsOpen;
     overview.dataset.folded = String(folded);
     overview.dataset.more = String(more);
@@ -485,7 +485,7 @@ export function mountInspector(host, options) {
     const entity = controller.selection && findEntity(store.getSnapshot(), controller.selection);
     if (!entity) return 'gone';
     const i = entity.item;
-    return JSON.stringify([live(), entity.kind, i.status ?? i.state, i.needsYou?.since, i.currentTool?.name,
+    return JSON.stringify([live(), entity.kind, i.status ?? i.state, i.outcome, i.needsYou?.since, i.currentTool?.name,
       i.currentTool?.since, i.agentsRunning, i.endedAt]);
   }
   const unsubscribeStore = store.subscribe?.(() => {

@@ -36,7 +36,7 @@
 .hl.is-sel { background: linear-gradient(90deg, rgba(8, 40, 52, .9), rgba(6, 26, 36, .6)); }
 .hl.is-sel .hl-title { color: #fff; text-shadow: 0 0 10px rgba(var(--arc-rgb), .5); }
 .hl.is-hover .hl-title { color: #fff; }
-.hl.is-dim { opacity: .28; }
+.hl.is-dim { opacity: .5; }
 .hl.is-lit { background: linear-gradient(90deg, rgba(6, 30, 40, .8), rgba(6, 22, 32, .35)); }
 .hl.is-lit .hl-title { color: #fff; }
 .hl[data-tier="1"] .hl-title { font-size: 13px; color: var(--ink-2); }
@@ -46,10 +46,10 @@
 .hg { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; will-change: transform; transition: opacity .3s var(--ease); }
 .hg-name { font: 700 13px/1 var(--f-label); letter-spacing: .26em; padding-left: .26em; color: var(--ink); text-transform: uppercase; text-shadow: 0 0 10px rgba(var(--arc-rgb), .35); white-space: nowrap; }
 .hg-name, .hg-counts { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.hg-counts { font: 400 11px/1 var(--f-mono); color: var(--ink-3); white-space: nowrap; }
+.hg-counts { font: 400 11px/1 var(--f-mono); color: var(--ink-2); white-space: nowrap; background: rgba(3, 8, 14, .8); box-shadow: 0 0 0 3px rgba(3, 8, 14, .8); }      /* the platform ring passes behind the counts */
 .hg.is-sel .hg-name { color: var(--arc); text-shadow: 0 0 12px rgba(var(--arc-rgb), .8); }
 .hg.is-sel .hg-counts { color: var(--ink-2); }
-.hg.is-dim { opacity: .35; }
+.hg.is-dim { opacity: .5; }
 
 /* The hub readout (P2-04): this PC's vitals as a projected glass panel with cut corners, anchored to the hub. No
    backdrop blur: it would re-sample the WebGL canvas every frame. */
@@ -70,7 +70,6 @@
 .ro-close[hidden], .ro-card[hidden] { display: none; }
 .ro-name { display: block; font: 700 11px/1 var(--f-display, system-ui); letter-spacing: .3em; color: var(--arc); text-shadow: 0 0 10px rgba(var(--arc-rgb), .8); white-space: nowrap; }
 .ro-word { display: block; margin-top: 5px; font: 600 11px/1 var(--f-mono); letter-spacing: .06em; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cs-readout[data-wait="1"] .ro-word { color: var(--alert); }
 .ro-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 2px 10px; margin: 8px 0 0; padding-top: 6px; border-top: 1px solid rgba(var(--arc-rgb), .16); }
 .ro-row { display: contents; }
 .ro-row[hidden] { display: none; }
@@ -98,12 +97,13 @@
 .cs-readout[data-fit="min"]::before, .cs-readout[data-fit="min"]::after, .cs-readout[data-fit="none"]::before, .cs-readout[data-fit="none"]::after { display: none; }
 .cs-readout[data-fit="min"] .ro-hub, .cs-readout[data-fit="none"] .ro-hub { text-align: center; }
 .cs-readout[data-fit="min"] .ro-name, .cs-readout[data-fit="none"] .ro-name { padding-left: .3em; }
+.cs-readout[data-fit="min"] :is(.ro-name, .ro-word) { width: max-content; margin-inline: auto; background: rgba(3, 8, 14, .85); box-shadow: 0 0 0 3px rgba(3, 8, 14, .85); }      /* the hub's rings pass behind the name, not through it */
 .cs-readout[data-fit="none"]:not(:focus-within) .ro-hub { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .cs-readout[data-fit="none"]:not(:focus-within) .ro-hub::after { display: none; }
 
 /* Satellites: outside sources, small and dim next to the hub. */
-.cs-sat { position: absolute; left: 0; top: 0; height: 30px; padding: 1px 6px 0 9px; will-change: transform; opacity: .85;
-  background: linear-gradient(90deg, rgba(3, 8, 14, .6), rgba(3, 8, 14, .08)); text-shadow: 0 0 6px rgba(2, 6, 12, .95); }
+.cs-sat { position: absolute; left: 0; top: 0; height: 30px; padding: 1px 6px 0 9px; will-change: transform;
+  background: linear-gradient(90deg, rgba(3, 8, 14, .9), rgba(3, 8, 14, .6)); text-shadow: 0 0 6px rgba(2, 6, 12, .95); }
 .cs-sat::before { content: ''; position: absolute; left: 0; top: 4px; bottom: 4px; width: 1px; background: rgba(var(--arc-rgb), .7); }
 .cs-sat[data-delayed="1"]::before { background: var(--amber); }
 .cs-sat-n { font: 600 11px/14px var(--f-body); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

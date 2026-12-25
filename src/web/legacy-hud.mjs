@@ -62,7 +62,8 @@ export function mountDashboard(mount, { store, actions, motion, kiosk, effects, 
   const more = moreBelow(lifetime, motion, left, left,
     elements => elements.map(el => h('span', { text: el.getAttribute('aria-label') })));
   left.append(more.el);
-  const app = h('div', { class: 'app' }, top.el, conn, alerts.el,
+  const skip = kiosk ? null : h('button', { class: 'btn skip', type: 'button', text: 'Skip to sessions', on: { click: () => sessions.focusSelection() } });
+  const app = h('div', { class: 'app' }, skip, top.el, conn, alerts.el,
     h('main', { class: 'main' }, left, sessions.el, plans.el), feedPanel.el);
   const layers = [backgroundLayer(), app, h('div', { class: 'scanlines', 'aria-hidden': 'true' })];
   mount.append(...layers);
@@ -132,7 +133,7 @@ export function mountDashboard(mount, { store, actions, motion, kiosk, effects, 
     const bad = status === 'reconnecting' || status === 'down';
     show(conn, bad);
     setData(conn, 's', status);
-    const message = status === 'down' ? 'HUD server not answering' : 'Connection lost · reconnecting';
+    const message = status === 'down' ? 'HUD server not answering · start it again with node hud.mjs' : 'Connection lost · reconnecting';
     txt(connStatus, bad ? message + (receivedAt === null ? '' : ' · showing last known state') : '');
     lastAt = receivedAt;
     tickConnectionAge();

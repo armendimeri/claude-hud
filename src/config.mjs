@@ -27,6 +27,8 @@ export function readConfig({ env = process.env, argv = process.argv.slice(2), ho
     pushUrl: env.HUD_PUSH_URL?.trim(),
     unclaimedMs: positiveNumber(env.HUD_UNCLAIMED_MS, 3 * 60_000),
     stalledMs: positiveNumber(env.HUD_STALLED_MS, 30 * 60_000),
+    // How long after startup the token history is read in the background. 0 leaves it to the first visit.
+    historyWarmMs: env.HUD_HISTORY_WARM_MS === '0' ? 0 : positiveNumber(env.HUD_HISTORY_WARM_MS, 10_000),
     operatorDir: operatorDir(env, home),
   };
 }

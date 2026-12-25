@@ -193,9 +193,9 @@ export function createRuntime(createEngine, { operator: operatorOptions = {} } =
     start,
     source: {
       readSnapshot: publisher.readSnapshot, subscribeUpdates: publisher.subscribeUpdates, close,
-      // On-demand token history (token-history P1): outside the snapshot and SSE, never read at startup.
+      // Token history (token-history P1): outside the snapshot and SSE.
       ...(engine.readUsageHistory && {
-        readUsageHistory: () => closing ? Promise.reject(new Error('HUD is closing')) : engine.readUsageHistory(),
+        readUsageHistory: options => closing ? Promise.reject(new Error('HUD is closing')) : engine.readUsageHistory(options),
       }),
     },
     writer: {

@@ -2,7 +2,7 @@ import { moreBelow, panel, stateCounts } from './controls.mjs';
 import { h, setAttr, show, txt } from './dom.mjs';
 import { prefs } from './preferences.mjs';
 import { icon } from './status.mjs';
-import { selectProject } from '../data/selectors.mjs';
+import { countSessions, selectProject } from '../data/selectors.mjs';
 
 export function createSessionPanel({ store, lifetime, motion, timing, kiosk, requested, views, actions }) {
   const sessionsPanel = panel('p-sess', 'Sessions');
@@ -56,9 +56,8 @@ export function createSessionPanel({ store, lifetime, motion, timing, kiosk, req
       const project = actions.focused();
       const sessions = selectProject(snapshot.sessions, project);
       const live = sessions.filter(session => session.status !== 'ended');
-      const busy = live.filter(session => session.status === 'busy').length;
-      const needs = live.filter(session => session.status === 'needs-you').length;
-      txt(summary, [live.length + ' open', busy ? busy + ' busy' : null, needs ? needs + ' need you' : null].filter(Boolean).join(' · '));
+      const { busy, needs } = countSessions(live);
+      txt(summary, [live.length + ' open', busy ? busy + ' busy' : null, needs ? `${needs} ${needs === 1 ? 'needs' : 'need'} you` : null].filter(Boolean).join(' · '));
       view = preferredView(sessions, live);
       for (const [key, button] of buttons) {
         setAttr(button, 'aria-pressed', String(key === view));

@@ -1,14 +1,12 @@
 import { h, setAttr, setData, show, txt } from './dom.mjs';
 import { agentName, agentPrefix, ctxLevel, fmtInt, fmtPct, fmtTok, plural, provLetter, provName, shortModel, shortReason, toolIcon } from './format.mjs';
-import { headline } from '../data/selectors.mjs';
+import { headline, subState, viewStatus } from '../data/selectors.mjs';
 import { entityKey } from './entity-key.mjs';
-import { glyph, icon, provBadge, statusTag } from './status.mjs';
+import { STATUS, glyph, icon, provBadge, statusTag } from './status.mjs';
 
 // Sessions the network draws and the vitals count: open ones, plus ended ones for 15 minutes (or while a session
 // they launched is still open).
-// hud-0-3 D6: an idle session with a running subagent is not waiting for you. The page shows it as "Agents working"
-// (a display state only: the API keeps its four statuses and adds `agentsRunning`).
-export const viewStatus = x => x.status === 'idle' && x.agentsRunning > 0 ? 'agents' : x.status;
+export { viewStatus };
 export function shownSessions(sessions, now) {
   const t = now, live = sessions.filter(x => x.status !== 'ended');
   return sessions.filter(x => x.status !== 'ended' || live.some(l => l.startedBy === x.id) || (x.endedAt && t - x.endedAt < 15 * 60_000));
@@ -126,20 +124,22 @@ export function projectLabel(api, cls, fallback = '—') {
     }
   } };
 }
+/** The link that opens a VS Code session's folder on this PC, or null for any other session or another PC. */
+export function vscodeHref(session) {
+  if (!['localhost', '127.0.0.1'].includes(location.hostname) || !/vscode/i.test(session.entrypoint || '') || !session.cwd) return null;
+  const path = session.cwd.replace(/\\/g, '/');
+  const encoded = path.split('/').map((part, i) => i === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join('/');
+  return 'vscode://file' + (path.startsWith('/') ? '' : '/') + encoded;
+}
 function windowLink(compact = false) {
   const label = 'Open in VS Code';
   const el = h('a', { class: 'window-link chip', hidden: true, 'aria-label': label, 'data-tip': label },
     icon('window'), compact ? null : label);
   el.addEventListener('click', e => e.stopPropagation());
   return { el, set(session) {
-    let href = null;
-    if (['localhost', '127.0.0.1'].includes(location.hostname) && /vscode/i.test(session.entrypoint || '') && session.cwd) {
-      const path = session.cwd.replace(/\\/g, '/');
-      const parts = path.split('/');
-      const encoded = parts.map((part, i) => i === 0 && /^[a-z]:$/i.test(part) ? part : encodeURIComponent(part)).join('/');
-      href = 'vscode://file' + (path.startsWith('/') ? '' : '/') + encoded;
-    }
+    const href = vscodeHref(session);
     setAttr(el, 'href', href);
+    setAttr(el, 'aria-label', `Open ${session.title || session.name || 'Untitled session'} in VS Code`);
     show(el, !!href);
   } };
 }
@@ -186,8 +186,11 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
           const fresh = x.lastActivityAt && t - x.lastActivityAt < 90_000;
           k = fresh ? 'fresh' : 'idle'; setIcon(fresh ? 'check' : 'clock'); n = fresh ? 'Just finished' : 'Idle';
           age(tm, x.lastActivityAt, fresh ? '' : 'for ', fresh ? ' ago' : '');
+        } else if (x.outcome === 'asleep') {
+          k = 'ended'; setIcon('clock'); n = 'Asleep'; ss = 'wakes when it works again'; age(tm, x.lastActivityAt || x.endedAt, 'for ');
         } else {
-          k = 'ended'; setIcon('close'); n = 'Ended'; age(tm, x.endedAt || x.lastActivityAt, '', ' ago');
+          k = x.outcome === 'failed' ? 'failed' : 'ended'; setIcon('close');
+          n = x.outcome ? STATUS[x.outcome][1] : 'Ended'; age(tm, x.endedAt || x.lastActivityAt, '', ' ago');
         }
         setData(el, 'k', k); txt(name, n); txt(sum, ss); setData(sum, 'tip', ss || null);
       },
@@ -199,29 +202,34 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
     const name = h('span', { class: 'sub-n trunc', 'data-tip-if': 'trunc' }, typ, desc);
     const work = workLabel();
     const model = h('span', { class: 'sub-m trunc' }), k = h('span', { class: 'sub-k' }), c = h('span', { class: 'sub-c' });
-    const sw = h('span'), st = h('span', { class: 'mono', style: 'margin-left:8px;letter-spacing:0' });
-    const el = h('div', { class: 'sub', tabindex: '-1' }, g, h('span', { class: 'sub-label' }, name, work.el), model, k, c, h('span', { class: 'sub-s label' }, sw, st));
+    const sw = h('span'), st = h('span', { class: 'sub-t mono' }), status = h('span', { class: 'sub-s label' }, sw, st);
+    const el = h('div', { class: 'sub', tabindex: '-1' }, g, h('span', { class: 'sub-label' }, name, work.el), model, k, c, status);
     let prev = null;
     return {
       el,
       set(a, d, plans) {
-        setData(el, 's', a.state); setData(el, 'd', d); el.style.setProperty('--d', d);
+        const state = subState(a), [shape, word, color] = STATUS[state];
+        setData(el, 's', a.state); setData(el, 'c', color); setData(el, 'd', d); el.style.setProperty('--d', d);
         setData(el, 'id', a.id); setData(el, 'work', work.set(a.work, plans) ? '1' : null);
-        if (prev !== a.state) {
-          g.replaceChildren(glyph(a.state === 'done' ? 'done' : 'running'));
-          if (prev === 'running' && a.state === 'done') { el.classList.remove('just-done'); void el.offsetWidth; el.classList.add('just-done'); lifetime.delay(() => el.classList.remove('just-done'), 1600); }
-          prev = a.state;
+        if (prev !== state) {
+          g.replaceChildren(glyph(shape));
+          if (prev === 'running' && state === 'done') { el.classList.remove('just-done'); void el.offsetWidth; el.classList.add('just-done'); lifetime.delay(() => el.classList.remove('just-done'), 1600); }
+          prev = state;
         }
         txt(typ, a.type || 'agent'); txt(desc, a.description || '');
         name.dataset.tip = `${a.type || 'agent'} · ${a.description || ''}`;
         txt(model, shortModel(a.model)); setData(model, 'tip', a.modelRaw ? `${a.modelRaw} · ${provName(a.provider)}` : null);
         txt(k, fmtTok(headline(a.tokens)));
         txt(c, a.context ? fmtPct(a.context.pct) : '—'); setData(c, 'lvl', ctxLevel(a.context?.pct));
-        if (a.state === 'running') { txt(sw, 'Running'); since(st, a.startedAt); } else { txt(sw, 'Done'); since(st, null); }
+        txt(sw, word);
+        since(st, null); age(st, null);
+        if (state === 'running') since(st, a.startedAt);
+        else if (state === 'asleep') age(st, a.lastActivityAt || a.endedAt);
+        setData(status, 'tip', { asleep: 'Silent for a while without finishing. It wakes when it works again.', stopped: 'Stopped before it finished', failed: 'Ended with an error' }[state] || null);
       },
     };
   }
-  // A session's subagents in tree order; deeper than 3 levels, and old finished ones beyond 4, fold into one line.
+  // A session's subagents in tree order; deeper than 3 levels, and old ended ones beyond 4, fold into one line. A failed one never folds.
   // `runningFirst` (default off, the card keeps start order): at each level, branches with a running subagent come first.
   function subTree(subs, rootId, runningFirst = false) {
     const ids = new Set(subs.map(a => a.id)), kids = new Map();
@@ -247,12 +255,12 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
         for (const [a] of list) if (a.state === 'done' && runningBelow(a.id)) keepUp.add(a.id);
         let deeper = 0;
         let vis = list.filter(([, d]) => d <= 3 || (deeper++, false));
-        const done = vis.filter(([a]) => a.state === 'done' && !keepUp.has(a.id)).sort((x, y) => (y[0].endedAt || 0) - (x[0].endedAt || 0));
-        const hide = new Set(done.slice(4).map(([a]) => a.id));
+        const done = vis.filter(([a]) => a.state === 'done' && a.outcome !== 'failed' && !keepUp.has(a.id)).sort((x, y) => (y[0].endedAt || 0) - (x[0].endedAt || 0));
+        const old = done.slice(4), hide = new Set(old.map(([a]) => a.id));
         vis = vis.filter(([a]) => !hide.has(a.id));
         reconcile(rowsEl, rows, vis, ([a]) => a.id, () => subRow(), (r, [a, d]) => r.set(a, d, plans));
         const bits = [];
-        if (hide.size) bits.push(`+${hide.size} earlier finished`);
+        if (hide.size) bits.push(`+${hide.size} earlier ${old.every(([a]) => subState(a) === 'done') ? 'finished' : 'ended'}`);
         if (deeper) bits.push(`+${deeper} more, deeper`);
         txt(more, bits.join(' · ')); show(more, bits.length > 0);
       },
@@ -277,6 +285,14 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
       sumEl, work.el, nowRow.el, h('div', { class: 'meters' }, tok.el, cr.el, ctx.el), activity.el, subs.el);
     let st = null, sbyId = null;
     sby.addEventListener('click', e => { e.stopPropagation(); if (sbyId) api.jump?.(sbyId); });
+    if (api.inspect) {
+      const pick = row => { if (row?.dataset.id) api.inspect({ sessionId: el.dataset.id, agentId: row.dataset.id }, row); };
+      subs.el.addEventListener('click', e => pick(e.target.closest('.sub')));
+      subs.el.addEventListener('keydown', e => {
+        if ((e.key !== 'Enter' && e.key !== ' ') || !e.target.classList.contains('sub')) return;
+        e.preventDefault(); pick(e.target);
+      });
+    }
     return {
       el,
       update(x, c = {}) {
@@ -306,6 +322,7 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
         activity.set(x.pulse, x.turn);
         work.set(x.work, c.plans);
         subs.update(x.subagents || [], x.id, c.plans);
+        if (api.inspect) for (const row of subs.el.querySelectorAll('.sub')) { setAttr(row, 'role', 'button'); setAttr(row, 'tabindex', '0'); }
         if (st === 'ended') txt(sumEl, [shortModel(x.model), provName(x.provider), `${fmtTok(headline(x.tokens))} tokens`, plural(x.tools || 0, 'tool', 'tools'), (x.subagents || []).length ? plural(x.subagents.length, 'subagent', 'subagents') : null].filter(Boolean).join(' · '));
       },
     };
@@ -318,18 +335,22 @@ export function createSessionComponents({ lifetime, motion, now, timing, effects
     const wIc = h('span', { style: 'display:flex' }), wT = h('span', { class: 'trunc', 'data-tip-if': 'trunc' }), wTm = h('span', { class: 'mono' });
     const k = h('span', { class: 'cr-k' }), c = h('span', { class: 'cr-c' }), n = h('span', { class: 'cr-n' });
     const work = workLabel();
-    const el = h('div', { class: 'crow', tabindex: '-1' }, tag.el, p.el,
-      h('span', { class: 'cr-title' }, h('span', { class: 'cr-title-line' }, openWindow.el, inspect.el, t), work.el),
-      m, v, h('span', { class: 'cr-w' }, wIc, wT, wTm), k, c, n);
+    const el = h('div', { class: 'crow', role: 'listitem', tabindex: '-1' }, tag.el, p.el,
+      h('span', { class: 'cr-title' }, t, work.el),
+      m, v, h('span', { class: 'cr-w' }, wIc, wT, wTm), k, c, n, h('span', { class: 'cr-acts' }, openWindow.el, inspect.el));
     let icName = null, st = null;
-    el.addEventListener('click', () => api.open?.(el.dataset.id));
+    // The whole row is a pointer shortcut for its Inspect button; the keyboard uses the button.
+    el.addEventListener('click', () => {
+      if (api.inspect) api.inspect({ sessionId: el.dataset.id, agentId: null }, inspect.el);
+      else api.open?.(el.dataset.id);
+    });
     return {
       el,
       update(x, cxt = {}) {
         const vs = viewStatus(x);
         if (st && st !== vs) glitch(el);
         st = vs; setData(el, 's', vs); setData(el, 'id', x.id); setData(el, 'entityKey', entityKey(x.id));
-        tag.set(vs);
+        tag.set(vs, null, vs === 'agents' ? 'Agents' : null);
         p.set(x.project); setData(el, 'project', x.project);
         openWindow.set(x); inspect.set(x);
         const title = x.title || x.name || 'Untitled session'; txt(t, title); t.dataset.tip = title;

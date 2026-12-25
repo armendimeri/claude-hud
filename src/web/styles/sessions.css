@@ -38,12 +38,15 @@
 .now[data-k=idle], .now[data-k=ended], .now[data-k=think] { color: var(--ink-2); }
 .now[data-k=fresh] { color: var(--ok); } .now[data-k=agents] { color: var(--agent); }
 .now[data-k=fresh] .ic { color: var(--ok); }
+.now[data-k=failed], .now[data-k=failed] .ic { color: var(--alert); }
 .card .meters { margin-top: 8px; }
+/* An idle session keeps its totals and context; what only matters while it works steps back, so more sessions fit on screen. */
+.card[data-s=idle] :is(.m-cr, .msplit, .m-tok > :nth-last-child(2), .activity) { display: none; }
 .subs { margin-top: 12px; padding-top: 8px; border-top: 1px solid rgba(41, 230, 255, .12); display: flex; flex-direction: column; }
 .sub { position: relative; display: grid; grid-template-columns: 14px minmax(0, 1fr) 72px 48px 40px 96px; gap: 8px; align-items: center; height: 28px; padding-left: calc((var(--d, 1) - 1) * 20px); color: var(--ink-2); }
 .sub[data-d="2"]::before, .sub[data-d="3"]::before { content: ""; position: absolute; top: 4px; height: 10px; width: 10px; left: calc((var(--d) - 1) * 20px - 14px); border-left: 1px solid rgba(178, 140, 255, .4); border-bottom: 1px solid rgba(178, 140, 255, .4); }
 .sub-g { color: var(--agent); display: flex; }
-.sub[data-s=done] .sub-g { color: var(--ok); }
+.sub[data-c=ok] .sub-g { color: var(--ok); } .sub[data-c=dim] .sub-g { color: var(--ink-2); } .sub[data-c=alert] .sub-g { color: var(--alert); }
 .sub.just-done .sub-g { animation: doneglow 1.5s var(--ease); }
 .sub-n { color: var(--ink); }
 .sub-n b { font: 600 13px/16px var(--f-label); letter-spacing: .08em; color: var(--agent); margin-right: 8px; }
@@ -58,7 +61,12 @@
 .sub-k, .sub-c { font: 400 11px/16px var(--f-mono); text-align: right; color: var(--ink-2); }
 .sub-c:is([data-lvl=warn], [data-lvl=hot]) { color: var(--amber); }
 .sub-s { justify-self: end; color: var(--agent); }
-.sub[data-s=done] .sub-s { color: var(--ok); }
+.sub[data-c=ok] .sub-s { color: var(--ok); } .sub[data-c=dim] .sub-s { color: var(--ink-2); } .sub[data-c=alert] .sub-s { color: var(--alert); }
+.sub-t { margin-left: 8px; letter-spacing: 0; text-transform: none; }
+.sub-t:empty { display: none; }
+.sub[role=button] { cursor: pointer; }
+.sub[role=button]:hover { background: var(--arc-06); }
+.sub[role=button]:focus-visible { outline-offset: -2px; }
 .sub-more { height: 24px; display: flex; align-items: center; color: var(--ink-2); padding-left: 22px; }
 @container (max-width: 560px) {
   .sub { grid-template-columns: 14px minmax(0, 1fr) 48px 40px 96px; }
@@ -75,8 +83,12 @@
 
 /* ---- compact rows (more than 8 sessions) ---- */
 .cards.compact { gap: 0; }
-.crow { position: relative; display: grid; grid-template-columns: 104px 112px minmax(0, 1fr) 64px 24px minmax(0, 168px) 48px 40px 28px; gap: 8px; align-items: center; height: 32px; padding: 0 12px; border-bottom: 1px solid rgba(41, 230, 255, .08); --sc: var(--arc); transition: --sc .3s, opacity .3s, background-color .3s; }
+.crow { position: relative; display: grid; grid-template-columns: 88px 104px minmax(0, 1fr) 64px 24px minmax(0, .4fr) 48px 40px 28px; gap: 8px; align-items: center; height: 32px; padding: 0 12px; cursor: pointer; border-bottom: 1px solid rgba(41, 230, 255, .08); --sc: var(--arc); transition: --sc .3s, opacity .3s, background-color .3s; }
 .crow:hover { background: var(--arc-06); }
+/* The row opens the Inspector. Its two buttons show on hover and keyboard focus over the numbers, so the title keeps the width. */
+.cr-acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; align-items: center; gap: 4px; padding: 0 12px 0 24px; background: linear-gradient(90deg, transparent, #0b1c29 24px); opacity: 0; pointer-events: none; }
+.crow:hover .cr-acts, .crow:focus-within .cr-acts { opacity: 1; pointer-events: auto; }
+.cr-acts .chip { width: 28px; height: 24px; padding: 0; justify-content: center; border-radius: 12px; background: var(--deep); }
 .crow[data-s=busy] { --sc: var(--amber); } .crow[data-s=agents] { --sc: var(--agent); }
 .crow[data-s=needs-you] { --sc: var(--alert); background: rgba(255, 77, 94, .08); }
 .crow[data-s=needs-you]::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 2px; background: var(--alert); animation: breathe 1.6s ease-in-out infinite; }
@@ -97,20 +109,22 @@
 .cr-w { min-width: 0; overflow: hidden; }
 .cr-w .trunc { flex: 1; }
 .cr-w .mono { flex: none; }
-@container (max-width: 720px) { .crow { grid-template-columns: 96px 80px minmax(0, 1.7fr) 24px minmax(0, 1fr) 48px 40px 24px; } .cr-m, .crow[data-s=needs-you] .cr-w .mono { display: none; } }   /* the time waiting stays in the banner and the card */
+@container (max-width: 720px) { .crow { grid-template-columns: 88px 80px minmax(0, 1fr) 24px 88px 48px 40px 24px; } .cr-m, .crow[data-s=needs-you] .cr-w .mono { display: none; } }   /* the time waiting stays in the banner and the card */
 @container (max-width: 560px) {
   .crow, .crow[data-work] {
-    grid-template: "title title title" "status tokens context" / minmax(0, 1fr) 48px 40px;
+    grid-template: "title title title title" "status project tokens context" auto "now now now now" auto / max-content minmax(0, 1fr) 48px 40px;
     gap: 4px 8px;
     height: auto;
+    min-height: 60px;
     padding: 8px 12px;
   }
   .cr-title { grid-area: title; }
-  .cr-title-line .cr-t { order: -1; flex: 1; }
-  .cr-title-line :is(.window-link, .inspect-btn) { min-width: 24px; min-height: 24px; }
   .crow > .stag { grid-area: status; }
   .cr-k { grid-area: tokens; }
   .cr-c { grid-area: context; }
-  .cr-p, .cr-m, .cr-v, .cr-w, .cr-n { display: none; }
+  .cr-p { grid-area: project; }
+  .cr-m, .cr-v, .cr-n, .crow:not([data-s=needs-you]) .cr-w { display: none; }
+  .cr-w { grid-area: now; }      /* what it asks for: only a session that needs you has a third line */
 }
+@media (hover: none) { .cr-acts { display: none; } .crow:focus-within .cr-acts { display: flex; } }   /* a tap on the row opens the Inspector, which has both actions */
 

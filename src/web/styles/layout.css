@@ -23,8 +23,9 @@
   .top { position: sticky; top: 0; }
 }
 @media (min-width: 900px) and (max-width: 1100px) {
-  .p-sess .pc { max-height: clamp(280px, calc(100vh - 430px), 480px); overflow: auto; }
-  .p-sess .net { min-height: 328px; }
+  /* the map takes the height that still leaves the first plan title above the fold */
+  .p-sess .pc { max-height: clamp(328px, calc(100vh - 430px), 480px); overflow: auto; }
+  .p-sess .net { min-height: clamp(328px, calc(100vh - 430px), 480px); }
 }
 @media (max-width: 899px) {
   .app { padding: 0 12px 12px; grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
@@ -35,7 +36,8 @@
   .col-l { display: contents; }
   .p-reactor { order: 1; } .p-sess { order: 2; } .p-plans { order: 3; } .p-ext { order: 4; }
   .p-reactor .reactor, .brand-sub, .clock-d, .clock-u { display: none; }
-  .p-reactor .vitals { margin-top: 0; grid-template-columns: 1fr 1fr; }
+  .p-reactor .vitals { margin-top: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .p-reactor .vital.wide { grid-column: span 2; }
   .mini { display: flex; }
   .brand-mark { display: none; }
   .clock-t { font-size: 15px; }
@@ -43,13 +45,11 @@
   .p-sess .net { min-height: 380px; }
   .tk { grid-template-columns: 8ch minmax(0, .8fr) minmax(0, 1.4fr); gap: 0 8px; height: 40px; }
   .tk-list { height: 120px; }
-  .tk .tk-tag { grid-column: 2; justify-self: start; font-size: 10px; padding: 0 2px; }
+  .tk .tk-tag { grid-column: 2; justify-self: start; font-size: 11px; letter-spacing: 0; padding: 0 2px; }
   .tk .tk-project { grid-column: 3; }
   .tk .tk-text { grid-column: 2 / -1; line-height: 16px; }
   .ban-open { gap: 8px; }
-  .ban-t { display: none; }
-  .ban-p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ban-w > span:last-child { display: none; }
+  .ban-p { max-width: 24%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 599px) {
   .top { flex-wrap: wrap; height: auto; min-height: 56px; padding-top: 8px; padding-bottom: 8px; row-gap: 8px; }
@@ -63,9 +63,16 @@
   .tgl { width: 32px; }
   .p-sess .ps { display: none; }
   .p-reactor .vitals { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-  .p-reactor .vital .vital-s, .p-reactor .vital.acct-v { display: none; }
+  .p-reactor .vital .vital-s:not(.vital-fail), .p-reactor .vital.acct-v { display: none; }
   .p-reactor .vital.wide { grid-column: span 2; }
   .p-reactor .vital.wide .vital-s:first-of-type { display: block; }
+  /* two lines: which session, then project, what it asks for and how long */
+  .ban-open { display: grid; grid-template: "icon title title title" auto "icon project reason time" auto / auto fit-content(40%) minmax(0, 1fr) auto; align-content: center; gap: 0 8px; padding-block: 6px; }
+  .ban-w { grid-area: icon; } .ban-w > span:last-child { display: none; }
+  .ban-t { grid-area: title; font-weight: 600; }
+  .ban-p { grid-area: project; max-width: none; }
+  .ban-r { grid-area: reason; overflow: hidden; text-overflow: ellipsis; }
+  .ban-tm { grid-area: time; }
   .ban-rl { display: none; } .ban-rs { display: inline; }
   .warning-label span { display: none; }
   .app .top:has(.cockpit-open) {
@@ -85,17 +92,3 @@
 @media (min-width: 390px) and (max-width: 599px) {
   .app .top .stream .label { position: static; width: auto; height: auto; clip-path: none; }
 }
-@media (max-width: 380px) {
-  .ban-open {
-    display: grid;
-    grid-template: "icon project time" "icon reason time" / auto minmax(0, 1fr) auto;
-    align-content: center;
-    gap: 0 8px;
-    padding-block: 4px;
-  }
-  .ban-w { grid-area: icon; }
-  .ban-p { grid-area: project; }
-  .ban-r { grid-area: reason; overflow: hidden; text-overflow: ellipsis; }
-  .ban-tm { grid-area: time; }
-}
-

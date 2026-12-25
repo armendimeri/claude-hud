@@ -34,17 +34,21 @@ and provider registry on first private use. The current providers expose observa
 local history. The dispatcher issues a signed action window only for a verified provider connection
 and capability, then checks the exact target and request at submit. [Operator setup](../README.md#cockpit-and-private-conversation-history)
 
-`GET /api/usage/history` returns the token usage of the last 30 local calendar days, per day and per model
-(`provider:model`), for Claude Code (main sessions and subagents) and Codex. It is read on demand by
-[usage-history.mjs](../src/sources/usage-history.mjs) from the transcripts and rollouts on disk and is never part of
-the snapshot or the SSE frames. Nothing is read at startup: the engine imports the module on the first request. It
+`GET /api/usage/history?range=7d|30d|all` returns token usage per local calendar day and per model
+(`provider:model`), for Claude Code (main sessions and subagents), Codex and OpenCode. Without `range` it answers
+30 days; `all` reaches back to the oldest transcript still on disk. [usage-history.mjs](../src/sources/usage-history.mjs)
+reads the transcripts and rollouts, and the result is never part of the snapshot or the SSE frames.
+Ten seconds after startup the engine reads the history once in the background, 7 days first and then the rest, so the
+Usage page opens at once (`HUD_HISTORY_WARM_MS` changes the delay, `0` turns the read off). With `cached=1` the route
+answers with the last result of the day, marked `stale: true` when it is refreshing in the background. It
 counts with the *Tokens today* rules (Codex cumulative deltas; a Claude message id once per **session folder**, so a
 forked subagent's copy of its parent's last message isn't counted twice), so today's row equals the vital. Within a
 session folder (`<session>.jsonl` plus `<session>/subagents/`) the id counts from the main transcript if it holds it,
 else from the subagent file with the smallest path, whatever order the files are read in: the live reader does it with
 the session's tails (`claude-transcripts.mjs`), the history with `dedupeClaudeSessions()`. Live tails retain each
 message contribution for the tail's lifetime and discover recent nested subagent transcripts at startup. History
-keeps day × model sums and message ids per file, keyed by path, size and mtime, and caches the response for 60 s.
+keeps day × model sums and message ids per file, keyed by path, size and mtime, so a refresh reads only files that
+changed. One scan answers its own range and every shorter one, and responses are cached for 60 s.
 Demo mode serves deterministic synthetic history through the same route.
 The line rules both paths share (skipped metadata prefixes, `api-request` models, Bedrock message ids, token fields,
 Codex `codexTokens`) live only in [transcript-rules.mjs](../src/sources/transcript-rules.mjs).
@@ -54,6 +58,12 @@ together. The Claude adapter can discard large, recognized metadata records befo
 the whole line. Small API model records still use the transcript's original character limit,
 including multibyte input. Codex discovery uses the tail reader's existing file check for
 known rollouts.
+
+A subagent leaves the running state in one of three ways. `SubagentStop` or a finished `meta.json` marks it done. A
+`<task-notification>` queued in the parent transcript closes one that was stopped or failed, which fires no hook. One
+that stays silent for 10 minutes with no open tool (30 minutes with one) falls **asleep**. New work wakes it again. The
+snapshot keeps `state` as `running` or `done` and adds `outcome` (`asleep`, `stopped` or `failed`) only when it applies.
+A busy session follows the same 10-minute rule and reads as idle. [subagents.mjs](../src/domain/subagents.mjs)
 
 Board discovery checks both a board file and its companion before reusing a parsed record.
 The publisher and SSE encoder reuse the unchanged plan payload across session updates.

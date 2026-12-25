@@ -4,7 +4,7 @@ import path from 'node:path';
 import { addDay, addPulse, addTokens, dayKey, minuteOf, normalizeModel, startOfDay, zero } from '../domain/models.mjs';
 import { AGENT_TOOLS, isObj, runsInBackground, str } from '../domain/tools.mjs';
 import { ENDED_KEEP_MS } from '../domain/sessions.mjs';
-import { apiRequestModel, claudeTokens, isApiRequestLine, isBedrockMessageId, isSkippedLine, skipLargeLine } from './transcript-rules.mjs';
+import { apiRequestModel, claudeTokens, isApiRequestLine, isBedrockMessageId, isSkippedLine, skipLargeLine, taskNotice, taskNotices } from './transcript-rules.mjs';
 
 const SUBAGENT_DEPTH = 3;
 
@@ -12,7 +12,7 @@ async function readJson(file) { try { return JSON.parse((await fsp.readFile(file
 
 export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool, findSession, onRecentSession,
   onActivity, onTool, collectPrompt, onAgentCall, onAgentResult, onAttach, onCwd, onSubagentMeta, findOrAssignSubagent,
-  closeSub, onChange }) {
+  closeFromRecord, onAgentNotice, onSubWork, applyNotices, onChange }) {
   const readTail = reader.read;
   function getTail(file) {
     const t = reader.open(file, processLine, onReset, skipLargeLine);
@@ -87,7 +87,11 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
 
   function processLine(t, line) {
     if (isApiRequestLine(line)) { onApiRequestLine(t, line); return; }
-    if (isSkippedLine(line)) return;
+    if (isSkippedLine(line)) {
+      const notice = taskNotice(line);
+      if (notice) onAgentNotice(t, notice);
+      return;
+    }
     let j;
     try { j = JSON.parse(line); } catch { return; }
     if (!isObj(j)) return;
@@ -114,9 +118,16 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
     if (normalizeModel(model).provider === 'bedrock') t.info.bedrock = true;
   }
 
+  function noteOwnWork(t) {
+    const s = t.owner?.session, sub = t.owner?.agentId && s.byAgent.get(t.owner.agentId);
+    if (sub) onSubWork(s, sub, t.info.lastSaidTs);
+  }
+
   function onAssistantLine(t, j, ts) {
     const info = t.info, m = j.message;
     if (!isObj(m)) return;
+    if (ts > info.lastSaidTs) info.lastSaidTs = ts;
+    noteOwnWork(t);
     if (typeof m.model === 'string' && m.model && !m.model.startsWith('<')) info.modelRaw = m.model;
     if (isBedrockMessageId(m.id)) info.bedrock = true;   // Bedrock message ids, whatever the model id says
     if (typeof j.effort === 'string' && j.effort) info.effort = j.effort;
@@ -167,6 +178,7 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
 
   function onUserLine(t, j, ts) {
     const content = j.message?.content;
+    if (j.origin?.kind === 'task-notification') for (const notice of taskNotices(content, ts)) onAgentNotice(t, notice);
     // A prompt (hud-0-3 D3): only its ID-shaped words are kept, the text is dropped here. Lines Claude Code adds itself
     // (isMeta, a compaction summary) and tool results are not prompts.
     const prompt = !j.isMeta && !j.isCompactSummary && !j.isVisibleInTranscriptOnly;
@@ -181,6 +193,7 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
         const result = isObj(j.toolUseResult) ? j.toolUseResult : null;
         onAgentResult(t, b.tool_use_id, {
           agentId: result?.agentId, status: result?.status, isAsync: result?.isAsync,
+          byUser: typeof j.toolUseResult === 'string' && /^User rejected tool use|\[Request interrupted by user/.test(j.toolUseResult),
         }, b.is_error === true, ts);
       }
     }
@@ -192,6 +205,7 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
     const t = getTail(file);
     t.owner = { session: s, agentId: sub.agentId };
     sub.tail = t;
+    noteOwnWork(t);                          // lines read before the agent was known
     onAttach(t);
     readTail(t);
   }
@@ -200,6 +214,7 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
   function attachKnownSubTail(s, sub, agentId) {
     const dir = subagentsDir(s);
     if (!sub.tail && dir) attachSubTailIfPresent(s, sub, path.join(dir, `agent-${agentId}.jsonl`));
+    applyNotices(s, sub, [s.tail?.info, ...[...s.subs].map(x => x.tail?.info)]);
   }
 
   function attachSubTailIfPresent(s, sub, file) {
@@ -214,7 +229,7 @@ export function createClaudeTranscripts({ roots, lifetime, reader, summarizeTool
     const sub = onSubagentMeta(s, agentId, meta);
     let mtime = Date.now();
     try { const st = await fsp.stat(file); mtime = st.mtimeMs; sub.startedAt ??= st.birthtimeMs || st.mtimeMs; } catch {}
-    if (meta.finished === true) closeSub(s, sub, mtime);    // Claude Code marks a finished subagent here
+    if (meta.finished === true) closeFromRecord(s, sub, mtime);    // Claude Code marks a finished subagent here
     const jsonl = file.replace(/\.meta\.json$/i, '.jsonl');
     if (!sub.tail && fs.existsSync(jsonl)) attachSubTail(s, sub, jsonl);
     onChange();

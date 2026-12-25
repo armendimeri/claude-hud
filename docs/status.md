@@ -1,6 +1,6 @@
 # Status
 
-*Last updated 2026-12-02 after operator cockpit release verification.*
+*Last updated 2026-12-25 after the sleeping-agent and Usage range work.*
 
 ## The project in one paragraph
 
@@ -11,7 +11,7 @@ It serves live and synthetic state over HTTP and SSE.
 
 - **OpenCode support (2026-12-08, working tree).** OpenCode sessions are read read-only from `~/.local/share/opencode/opencode.db` (allowlisted tables only). They appear in Cockpit, Cards and Network with child sessions as subagents, busy/idle/ended, question "needs you", tokens, paired history, and the Usage page. Local-model tokens (for example `qwen-local`) stay out of Tokens today and Usage. Node 22.12 needs `--experimental-sqlite` (autostart adds it). Checks: 193 tests, the selftest and two Edge smoke passes. [README](../README.md#opencode)
 - The 3D cockpit's THIS PC card is closed by default. Click the hub to open it, or use the Close button or Escape to close it. [Design rules](DESIGN.md#cockpit)
-- The working tree's **Usage page** (`/?view=usage`, also opened from the *Tokens today* vital) shows 30 days of token use by model. Both totals count a Claude message once per session folder. Independent verification found zero differences and matched today's live vital. The native suite passed 184 tests, the selftest passed 89 checks, and dense later SSE frames peaked at 28,937 B. Ten consecutive Edge smokes passed, followed by three fresh passes on the revised metering source. [P4 verification](plans/token-history-followups/handoffs/P4-qa-release.md)
+- The working tree's **Usage page** (`/?view=usage`, also opened from the *Tokens today* vital) shows 7 days, 30 days or all time of token use by model. Both totals count a Claude message once per session folder. Independent verification found zero differences and matched today's live vital. The native suite passed 184 tests, the selftest passed 89 checks, and dense later SSE frames peaked at 28,937 B. Ten consecutive Edge smokes passed, followed by three fresh passes on the revised metering source. [P4 verification](plans/token-history-followups/handoffs/P4-qa-release.md)
 - Port 7777 serves release `wt-e266db7-20261128-r-s1` (P2-02 look plus P2-03 no orbit track, P2-04 vitals at the hub and P7-01 conversations). The packaged selftest passed 89 checks; the working tree passed 155 tests, 83 software WebGL checks and the browser smoke; dense orbit p95 17.0 ms on Iris Xe. Rollback: `rollback/task-before-wt-e266db7-20261128-r-s1.xml`. [P2-04 handoff](plans/operator-cockpit/handoffs/P2-04.md#deployment)
 - The PM accepted the provider-neutral action dispatcher after re-running 22 checks. Timeout and retry produced one fake-provider dispatch, and a stale request produced zero. [P8-01 handoff](plans/operator-cockpit/handoffs/P8-01-dispatch.md)
 - The Claude Code probe verified reader access to two genuine login-error transcripts. Authenticated replies and writes remain unverified. [P5 handoff](plans/operator-cockpit/handoffs/P5-claude.md)

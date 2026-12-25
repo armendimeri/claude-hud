@@ -1,5 +1,5 @@
 import { createDisplayEffects } from '../components/animation.mjs';
-import { h, show } from '../components/dom.mjs';
+import { h, setAttr, show, txt } from '../components/dom.mjs';
 import { createLifetime } from '../components/lifetime.mjs';
 import { createSessionComponents } from '../components/sessions.mjs';
 import { selectSessionContext } from '../data/selectors.mjs';
@@ -19,7 +19,9 @@ export const cards = {
     const list = h('div', { class: 'cards' });
     const empty = h('div', { class: 'cards-empty', hidden: true },
       h('span', { class: 'label', text: 'No active sessions' }), ' · systems nominal');
-    const el = h('div', { hidden: true }, empty, list);
+    const scoped = h('span'), showAll = h('button', { class: 'btn', type: 'button', text: 'Show all projects', on: { click: () => actions.setProject(null) } });
+    const emptyProject = h('div', { class: 'cards-empty', hidden: true }, scoped, showAll);
+    const el = h('div', { hidden: true }, empty, emptyProject, list);
     const rows = new Map();
     let compact = false;
 
@@ -27,11 +29,14 @@ export const cards = {
     const disconnect = actions.connect({
       el, list,
       update({ sessions, live, project, animate }) {
-        show(empty, live.length === 0);
+        show(empty, live.length === 0 && !project);
+        show(emptyProject, live.length === 0 && !!project);
+        txt(scoped, project ? `No open sessions in ${project}` : '');
         const dense = live.length > 8;
         if (dense !== compact) {
           compact = dense;
           list.classList.toggle('compact', compact);
+          setAttr(list, 'role', compact ? 'list' : null); setAttr(list, 'aria-label', compact ? 'Sessions' : null);
           list.replaceChildren();
           rows.clear();
         }

@@ -2,6 +2,8 @@ import { h, setAttr, setData, show, txt } from './dom.mjs';
 import { BOARD_MARKS, activeAgents } from './plans.mjs';
 
 const QUEUE_LABELS = { need: 'Needs you', flight: 'In flight', ready: 'Ready', accept: 'To accept', drift: 'Drift' };
+const QUEUE_TIPS = { need: 'Plan items that wait for an answer from you', flight: 'Plan items an agent is working on now', ready: 'Plan items that can start now',
+  accept: 'Finished plan items that wait for you to accept them', drift: 'Plan items whose board and agents disagree' };
 const QUEUE_EMPTY = { need: 'No owner inputs waiting', flight: 'No items in flight', ready: 'No items ready to start',
   accept: 'No items waiting for acceptance', drift: 'No board drift' };
 export function queueRows(st, plans, labelOf) {
@@ -43,7 +45,7 @@ export function workQueue(api = {}) {
   let current = null, rows = {}, listSig = '';
   for (const [key, label] of Object.entries(QUEUE_LABELS)) {
     const total = h('b', { text: 0 });
-    const button = h('button', { class: 'wq-count', type: 'button', 'data-queue': key,
+    const button = h('button', { class: 'wq-count', type: 'button', 'data-queue': key, 'data-tip': QUEUE_TIPS[key],
       'aria-controls': id, 'aria-expanded': 'false' }, total, h('span', { class: 'label', text: label }));
     button.addEventListener('click', () => { current = current === key ? null : key; draw(); api.layout?.(); });
     buttons.set(key, { button, total }); counts.append(button);

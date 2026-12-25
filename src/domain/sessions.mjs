@@ -1,13 +1,13 @@
 import { addTokens, contextFor, modelInfo, pulseView, rawModel, zero } from './models.mjs';
 import { currentSessionTool, toolView, truncate } from './tools.mjs';
-import { isPlaceholder, subView } from './subagents.mjs';
+import { ASLEEP_MS, hasRunningSub, isPlaceholder, subView } from './subagents.mjs';
 
 export function createTranscriptInfo() {
   return {
     title: null, customTitle: null, modelRaw: null, requestModel: null, bedrock: false, rootBedrock: false,
     effort: null, branch: null, cwd: null, sessionId: null, agentId: null,
-    tokens: zero(), byDay: new Map(), byMinute: new Map(), msgs: new Map(), lastUsed: 0, firstTs: 0, lastTs: 0,
-    toolIds: new Set(), openTools: new Map(), agentCalls: new Map(),
+    tokens: zero(), byDay: new Map(), byMinute: new Map(), msgs: new Map(), lastUsed: 0, firstTs: 0, lastTs: 0, lastSaidTs: 0,
+    toolIds: new Set(), openTools: new Map(), agentCalls: new Map(), notices: new Map(),
     refs: [], touched: [],        // hud-0-3 §4.2: ID-shaped words of each user prompt, and plan files read or written
   };
 }
@@ -37,9 +37,18 @@ function lastWork(s) {
 export function endedLongAgo(s, now) {
   return s.ended && now - Math.min(s.endedAt || 0, lastWork(s)) > ENDED_KEEP_MS;
 }
+/** A busy session with nothing open and no agent running that has been silent this long is not working any more. */
+function asleep(s, now) {
+  const last = lastActivity(s);
+  return !!last && now - last > ASLEEP_MS && !currentSessionTool(s, now) && !hasRunningSub(s);
+}
 export function sessionStatus(s, now) {
   if (s.ended) return 'ended';
   if (s.needsYou) return 'needs-you';
+  const status = reportedStatus(s, now);
+  return status === 'busy' && asleep(s, now) ? 'idle' : status;
+}
+function reportedStatus(s, now) {
   if (s.hookStatus && s.hookStatusAt >= s.regStatusAt) return s.hookStatus;
   if (s.regStatus) return s.regStatus;
   const last = lastActivity(s);
@@ -97,7 +106,7 @@ export function sessionView(s, now, projectForCwd) {
     currentTool: toolView(tool),
     tools,
     startedBy: s.startedBy,
-    tokens, tokensTree, pulse: pulseView(info?.byMinute, now), turn: { ...s.turn },
+    tokens, tokensTree, pulse: pulseView(info?.byMinute, now), turn: { ...s.turn, ...(status === 'idle' && { startedAt: null }) },
     context: contextFor(mi.model, info?.lastUsed, info?.contextWindow),
     subagents,
     agentsRunning: subagents.filter(a => a.state === 'running').length,   // hud-0-3 D6: an idle parent with these reads "Agents working"
@@ -211,7 +220,7 @@ export function createSessions({ startedAt, timeout, isAlive, pushFeed, closeSub
     s.turn.startedAt = null;
     s.needsYou = null;
     s.pendingLine = null; s.resumeAt = 0;
-    for (const sub of s.subs) closeSub(s, sub, at);
+    for (const sub of s.subs) if (sub.state === 'running' || sub.outcome === 'asleep') closeSub(s, sub, at, 'stopped');
     if (s.shown && at >= startedAt() - 2000) pushFeed(s, 'session', `Session ended${reason ? ` (${reason})` : ''}`, at, `end:${s.id}`);
     onChange();
   }

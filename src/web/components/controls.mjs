@@ -67,7 +67,7 @@ export function moreBelow(lifetime, motion, scroller, list, describe) {
 const COUNT_C = { 'needs-you': 'alert', busy: 'amber', agents: 'agent', idle: 'arc', ended: 'ink2' };
 export function stateCounts(els) {
   const c = {}; for (const e of els) c[e.dataset.s] = (c[e.dataset.s] || 0) + 1;
-  return Object.keys(COUNT_C).filter(k => c[k]).map(k => h('span', { class: 'c-' + COUNT_C[k], text: `${c[k]} ${STATUS[k][1].toLowerCase()}` }));
+  return Object.keys(COUNT_C).filter(k => c[k]).map(k => h('span', { class: 'c-' + COUNT_C[k], text: `${c[k]} ${k === 'agents' ? 'waiting on agents' : k === 'needs-you' && c[k] === 1 ? 'needs you' : k === 'needs-you' ? 'need you' : STATUS[k][1].toLowerCase()}` }));
 }
 export function toggle(name, label, on, onChange) {
   const b = h('button', { class: 'tgl', type: 'button', 'aria-label': label }, icon(name), icon('slash', 'slash'));
@@ -103,7 +103,7 @@ export function topBar({ now, motion, reactor, odo, audio, voice, openCockpit = 
     'aria-label': 'Open Cockpit', 'data-tip': 'Open the 3D cockpit (falls back to a list)', on: { click: event => openCockpit(event.currentTarget) } },
     icon('cockpit'), h('span', { text: 'Cockpit' }));
   const el = h('header', { class: 'top' },
-    h('div', { class: 'brand' }, brandMark(), h('span', { class: 'wordmark', text: 'HUD' }), sub),
+    h('div', { class: 'brand' }, brandMark(), h('h1', { class: 'wordmark', text: 'HUD' }), sub),
     h('div', { class: 'mini', 'aria-hidden': 'true' }, mini.el, miniN.el),
     h('div', { class: 'clock' }, clockT, clockD, clockU),
     h('div', { class: 'top-chips' }, demo, hooks),

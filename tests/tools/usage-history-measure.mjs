@@ -69,7 +69,7 @@ async function liveTokensToday(now) {
   const noop = () => {};
   const claude = createClaudeTranscripts({ roots, lifetime, reader, summarizeTool: () => '', findSession: () => null,
     onRecentSession: noop, onActivity: noop, onTool: noop, collectPrompt: noop, onAgentCall: noop, onAgentResult: noop,
-    onAttach: noop, onCwd: noop, onSubagentMeta: noop, findOrAssignSubagent: noop, closeSub: noop, onChange: noop });
+    onAttach: noop, onCwd: noop, onSubagentMeta: noop, findOrAssignSubagent: noop, closeSub: noop, closeFromRecord: noop, onAgentNotice: noop, onSubWork: noop, applyNotices: noop, onChange: noop });
   const codex = createCodexRollouts({ directories: codexRoots, lifetime, reader, redact: s => s, summarizeTool: () => '',
     onSession: (tail, id) => ({ id }), onCwd: noop, onActivity: noop, onStatus: noop, onTool: noop, onToolDone: noop, onIdle: noop, onChange: noop });
   await claude.scanRecentTranscripts();

@@ -36,7 +36,7 @@ token.
   [src/sources/codex-rollouts.mjs](../../src/sources/codex-rollouts.mjs), and `dailyTokens()` in
   [src/domain/usage.mjs](../../src/domain/usage.mjs) (the *Tokens today* vital).
 - History: [src/sources/usage-history.mjs](../../src/sources/usage-history.mjs) behind `GET /api/usage/history`.
-  The live tailer never imports it, and nothing is scanned at startup.
+  The live tailer never imports it, and the engine warms it once in the background, 10 s after startup (`HUD_HISTORY_WARM_MS`, `0` = off).
 - Normalising: `normalizeModel()`, `dayKey()`, `zero()` and `addTokens()` in
   [src/domain/models.mjs](../../src/domain/models.mjs).
 - The guard: `tests/usage-history.test.mjs` asserts that today's history total equals `dailyTokens()` on the same

@@ -6,6 +6,7 @@ import { createSse } from './sse.mjs';
 const EVENT_BODY_MAX = 256 << 10;
 const OPERATOR_PREFIX = '/api/operator';
 const USAGE_BODY_MAX = 16 << 10;
+const HISTORY_RANGE = /^(?:7d|30d|all)$/;
 
 function send(res, code, body, headers = {}) {
   if (res.destroyed) return;
@@ -51,7 +52,7 @@ export function createHttpServer({ config, source, writer, operator = null }) {
         if (!asset) return send(res, 404, 'Not found\n');
         return send(res, 200, asset.body, { 'content-type': asset.contentType, 'content-length': asset.body.length });
       }
-      const route = new URL(req.url, 'http://h').pathname;
+      const { pathname: route, searchParams } = new URL(req.url, 'http://h');
       if (read) {
         if (route === '/') return send(res, 200, pageHtml(), PAGE_HEADERS);
         if (route === '/design') return send(res, 200, designHtml(), PAGE_HEADERS);
@@ -61,7 +62,7 @@ export function createHttpServer({ config, source, writer, operator = null }) {
           return sendJson(res, { ok: true, uptime, sessions: totals.sessions, version });
         }
         if (route === '/api/stream') return stream.open(req, res);
-        if (route === '/api/usage/history' && source.readUsageHistory) return await sendUsageHistory(res);
+        if (route === '/api/usage/history' && source.readUsageHistory) return await sendUsageHistory(res, searchParams);
       }
       const hook = route === '/event';
       const write = hook ? writer.ingestHook : route === '/usage' ? writer.reportUsage : undefined;
@@ -84,17 +85,22 @@ export function createHttpServer({ config, source, writer, operator = null }) {
     }
   }
 
-  /** GET /api/usage/history (token-history P1): read on demand, same exposure as /api/state. */
-  async function sendUsageHistory(res) {
+  /**
+   * GET /api/usage/history?range=7d|30d|all[&cached=1] (token-history P1), same exposure as /api/state. `cached` answers
+   * at once with today's last numbers, marked `stale` while they are being refreshed.
+   */
+  async function sendUsageHistory(res, query) {
+    const json = { 'content-type': 'application/json; charset=utf-8' };
+    const range = query.get('range') ?? '30d';
+    if (!HISTORY_RANGE.test(range)) return send(res, 400, JSON.stringify({ error: 'Unknown range. Use 7d, 30d or all.' }), json);
     let body;
     try {
-      body = await source.readUsageHistory();
+      body = await source.readUsageHistory({ range, cached: query.get('cached') === '1' });
     } catch (error) {
       console.error('usage history failed:', error?.message || error);
       // The detail can name local paths, so it goes to the log only; the page gets a readable sentence.
       const message = error?.message === 'HUD is closing' ? 'The HUD is closing.' : 'Token history could not be read. The HUD log has the details.';
-      return send(res, 500, JSON.stringify({ error: message }),
-        { 'content-type': 'application/json; charset=utf-8' });
+      return send(res, 500, JSON.stringify({ error: message }), json);
     }
     return sendJson(res, body);
   }

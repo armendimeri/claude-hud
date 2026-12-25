@@ -23,7 +23,7 @@
 .e-pulse { stroke: var(--ok); stroke-width: 3; filter: drop-shadow(0 0 4px var(--ok)); }
 .e.flash { stroke: var(--ok); animation: efade .3s var(--ease) forwards; }
 .net.hl-on .e:not(.hl) { opacity: .25; }
-.net.hl-on .na:not(.hl) { opacity: .4; }
+.net.hl-on .na:not(.hl, [data-s=needs-you]) { opacity: .4; }
 .e.hl { stroke: var(--arc); }
 .e-sby-i.hl { stroke: #0a1522; }
 .net-hub { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; }
@@ -42,7 +42,7 @@
 .nf-tag { fill: #08111c; stroke: color-mix(in srgb, var(--sc) 70%, transparent); stroke-width: 1; }
 .nf-tag-t { fill: var(--ink); font: 700 11px var(--f-label); text-anchor: middle; dominant-baseline: central; }
 .net-readout { position: absolute; top: 0; z-index: 5; width: min(340px, 70%); pointer-events: none; filter: drop-shadow(0 0 16px rgba(41, 230, 255, .18)) drop-shadow(0 8px 24px rgba(0, 0, 0, .6)); }
-.net-readout.left { left: 0; } .net-readout.right { right: 0; } .net-readout.bottom { top: auto; bottom: 28px; }
+.net-readout.left { left: 0; } .net-readout.right { right: 0; } .net-readout.bottom { top: auto; bottom: var(--foot, 28px); }
 .net-readout .tip-b { padding: 12px 16px; background-color: rgba(8, 17, 28, .97); --hl: var(--arc-35); }
 .pkt { position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--arc); box-shadow: 0 0 8px var(--arc); pointer-events: none; }
 .pkt.sub { background: var(--agent); box-shadow: 0 0 8px var(--agent); }
@@ -50,6 +50,8 @@
 .net-empty { position: absolute; left: 0; right: 0; text-align: center; color: var(--ink-2); pointer-events: none; }
 .net-empty .label { color: var(--ink); }
 .na { position: absolute; left: 0; top: 0; transition: opacity .3s var(--ease); }
+.na[data-s=needs-you] { z-index: 1; }      /* on a crowded map its name lies over its neighbours */
+.na[data-s=needs-you] .nl { background: rgba(8, 17, 28, .85); }
 .nf { position: relative; }
 .nn { position: absolute; border-radius: 50%; pointer-events: auto; --sc: var(--arc); transition: --sc .3s; }
 .nn:focus-visible { outline: none; }
@@ -75,6 +77,7 @@
 .nf-ping { border: 1px solid var(--arc); box-shadow: 0 0 12px rgba(41, 230, 255, .4); display: none; }
 .na[data-s=busy] .nn { --sc: var(--amber); } .na[data-s=needs-you] .nn { --sc: var(--alert); }
 .na[data-s=running] .nn, .na[data-s=agents] .nn { --sc: var(--agent); } .na[data-s=done] .nn { --sc: var(--ok); }
+.na:is([data-o=asleep], [data-o=stopped]) .nn { --sc: var(--ink-2); } .na[data-o=failed] .nn { --sc: var(--alert); }
 .na[data-s=ended] .nn { --sc: rgba(214, 243, 255, .5); } .na[data-s=sat] .nn { --sc: var(--agent); }
 .na[data-s=done] :is(.nf-hex, .nf-inner, .nf-glyph, .nf-ctx-t, .nf-ctx) { opacity: .8; }
 .na[data-s=ended] :is(.nf-hex, .nf-inner, .nf-glyph, .nf-ctx-t, .nf-ctx) { opacity: .5; }
@@ -94,9 +97,12 @@
 .net-pin.left { right: auto; left: 0; }
 .net-pin .card { background-color: rgba(8, 17, 28, .97); box-shadow: none; }
 .pin-bar { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 8px 0 0; }
-.net-legend { position: absolute; left: 0; bottom: 0; display: flex; gap: 16px; flex-wrap: wrap; color: var(--ink-2); pointer-events: none; }
+.net-legend { position: absolute; left: 0; bottom: 0; right: 0; display: flex; gap: 0 16px; flex-wrap: wrap; color: var(--ink-2); pointer-events: none; }
+.net-legend.open { z-index: 4; bottom: 32px; right: auto; max-width: 100%; display: grid; grid-template-columns: auto auto; gap: 4px 16px; padding: 12px 16px; background: rgba(8, 17, 28, .97); border: 1px solid var(--arc-35); }
+.net-legend b { color: var(--ink); font-weight: 700; }
+.net-key-g { display: flex; }
+.net-key { position: absolute; left: 0; bottom: 0; z-index: 4; height: 24px; border-radius: 12px; padding: 0 12px; }
 .net-legend span { display: inline-flex; align-items: center; gap: 8px; }
-.net-legend i { display: inline-block; width: 16px; height: 0; border-top: 1.5px solid var(--agent); }
+.net-legend i { display: inline-block; width: 16px; height: 0; }
 .net-legend i.dbl { border-top: 1px solid var(--arc-35); border-bottom: 1px solid var(--arc-35); height: 4px; }
-.net-legend i.dash { border-top: 2px dashed var(--agent); }
 

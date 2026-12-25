@@ -45,7 +45,7 @@ export function createHookSource({ recordFile, redactDeep, onEvent }) {
 export function createHookHandler({ sessions, subagents, transcripts, setCwd, isAlive, setNeedsYou,
   noteToolTouch, summarizeTool, feedTool, pushFeed, onChange }) {
   const { getSession, settle, askResume, reopenSession, endSession, sessionLine } = sessions;
-  const { subForAgent, assignAgentId, closeSub } = subagents;
+  const { subForAgent, assignAgentId, closeSub, noteSubWork } = subagents;
   const { attachSessionTranscript, attachSubTailIfPresent } = transcripts;
 
   return function onHook(p) {
@@ -70,7 +70,10 @@ export function createHookHandler({ sessions, subagents, transcripts, setCwd, is
     if (typeof p.transcript_path === 'string') attachSessionTranscript(s, p.transcript_path);
     settle(s, now, work);                               // before this event's own feed lines, so "Session started" comes first
     const sub = typeof p.agent_id === 'string' && p.agent_id ? subForAgent(s, p.agent_id, str(p.agent_type)) : null;
-    if (sub) sub.lastHookAt = Math.max(sub.lastHookAt, at);
+    if (sub) {
+      sub.lastHookAt = Math.max(sub.lastHookAt, at);
+      if (ev !== 'SubagentStop') noteSubWork(s, sub, at);
+    }
     const id = str(p.tool_use_id);
     const name = str(p.tool_name) || '?';
     switch (ev) {
@@ -120,7 +123,8 @@ export function createHookHandler({ sessions, subagents, transcripts, setCwd, is
           const r = isObj(p.tool_response) ? p.tool_response : {};
           if (typeof r.agentId === 'string') assignAgentId(s, child, r.agentId);
           if (r.status === 'async_launched' || r.isAsync === true) child.background = true;
-          if (!child.background || ev === 'PostToolUseFailure') closeSub(s, child, at);
+          if (ev === 'PostToolUseFailure') closeSub(s, child, at, p.is_interrupt === true ? 'stopped' : 'failed');
+          else if (!child.background) closeSub(s, child, at);
         }
         break;
       }
@@ -144,7 +148,7 @@ export function createHookHandler({ sessions, subagents, transcripts, setCwd, is
         if (sub) {
           sub.startedByHook = true;
           sub.startedAt ??= at;
-          if (sub.state === 'done' && at > (sub.endedAt || 0)) { sub.state = 'running'; sub.endedAt = null; }
+          if (sub.state === 'done' && at > (sub.endedAt || 0)) { sub.state = 'running'; sub.endedAt = null; sub.outcome = null; }
         }
         break;
       case 'SubagentStop':

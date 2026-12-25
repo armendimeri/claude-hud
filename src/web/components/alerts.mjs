@@ -75,14 +75,16 @@ export function createAlertComponents({ motion, timing, effects }) {
         const name = next.project || (next.sessionId ? 'Session' : 'Claude account');
         txt(project, name); setData(project, 'tip', name);
         txt(reason, next.text);
-        setAttr(close, 'aria-label', 'Dismiss warning: ' + next.text);
+        setAttr(close, 'aria-label', `Dismiss warning: ${name}: ${next.text}`);
+        if (reason.tagName === 'BUTTON') setAttr(reason, 'aria-label', `${name}: ${next.text}. Go to session.`);
       } };
     }
     function updateWarnings(alerts) {
       latestWarnings = alerts;
       const ids = new Set(alerts.map(a => a.id));
       for (const id of dismissedWarnings) if (!ids.has(id)) dismissedWarnings.delete(id);
-      const visible = alerts.filter(a => !dismissedWarnings.has(a.id));
+      // The 90% context step replaces the 80% one: one fact, one row.
+      const visible = alerts.filter(a => !dismissedWarnings.has(a.id) && !(a.kind === 'context' && a.id.endsWith(':80') && ids.has(a.id.slice(0, -2) + '90')));
       reconcile(warnings, warningRows, visible, a => a.id, warningRow, (row, a) => row.set(a));
       warningCount = visible.length;
       show(warnings, warningCount > 0);

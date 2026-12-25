@@ -119,7 +119,7 @@ Both off by default, toggled in the top bar, remembered in the browser.
 - **Voice:** browser speech synthesis, short and butler-like ("FidiaCRM needs your approval", "Phase P3 handed
   off", "All agents idle"), queued so announcements never overlap, at most one every 4 s.
 - **Notifications:** asked for on the first click of the bell. Sent only while the tab is hidden: a session needs
-  you; a plan phase is blocked, bounced or handed off.
+  you; a subagent failed; a plan phase is blocked, bounced or handed off.
 
 ## 8. Components
 
@@ -149,7 +149,7 @@ As built. Each entry says what the component shows, its states, and which motion
 `?kiosk` uses the network view and enlarges body text to 18 px. The top-bar toggles, session view switch and
 feed collapse control are hidden. At TV widths the page fits the viewport and panels handle their own overflow.
 The oldest needs-you session in view is pinned automatically. When it clears, the next waiting session takes
-its place. Where supported, the page requests a screen wake lock again when it becomes visible.
+its place. From 800 px of map width the pinned card stands beside the map, so it covers no node. Where supported, the page requests a screen wake lock again when it becomes visible.
 
 ### Top bar
 
@@ -168,13 +168,14 @@ its place. Where supported, the page requests a screen wake lock again when it b
   The dismiss button hides the alert until that session asks again.
 - **Several waiting:** the oldest shows, and a "+n more" pill expands the list.
 - **Motion:** it slides down in 320 ms on arrival, and the red left edge breathes on a 1.6 s cycle (layer 3).
-- **Narrow:** under 900 px the title is dropped. Under 600 px the reason is shortened ("Allow Bash", "Question").
+- **Narrow:** the status word and the title always stay. Under 900 px the project gets at most a quarter of the row.
+  Under 600 px the banner has two lines: the title, then project, a short reason ("Allow Bash", "Question") and the time.
 
 ### Warnings
 
 Amber rows sit below the red needs-you rows in the same banner area. Each names the project or Claude account
 and the reason. The session's warning text opens its card or network node. Dismissal lasts while the alert ID
-is active. Context has separate 80% and 90% steps, and a new ID is announced through the existing sound, voice
+is active. Context has separate 80% and 90% steps; the 90% row replaces the 80% one. A new ID is announced through the existing sound, voice
 and notification settings. Long-tool, silent-subagent and account-limit warnings use the same amber treatment.
 
 ### While you were away
@@ -210,8 +211,9 @@ uses the working folder's `vscode://file/` URL with individually encoded path se
     running, and none during an alert.
 - **Vitals:** a label over a number, with a line under it.
   - Need you: red above 0, and "+ 2 plans" when plan boards wait too.
-  - Sessions: busy · idle. A session that reads "Agents working" counts as busy.
-  - Subagents: running · finished. Finished counts the sessions the network draws (open ones, plus ended ones for
+  - Sessions: busy · idle. A session that reads "Agents working" counts as busy, here and in every other count
+    (`countSessions` in [selectors.mjs](../src/web/data/selectors.mjs) is the only place that counts).
+  - Subagents: running · finished, with "n failed" in red on its own line when some did. Finished counts the sessions the network draws (open ones, plus ended ones for
     15 minutes).
   - Plans: in progress, of the total.
   - Tokens today: in · out · write, and cache read counted apart. The label links to the Usage page (not in kiosk).
@@ -248,27 +250,30 @@ and external source details.
 ### Usage (token history)
 
 Motion: only the 300 ms refresh dim (layer 2), off with reduced motion; no ambient layer. A full page at `/?view=usage` ([usage.mjs](../src/web/views/usage.mjs), [usage.css](../src/web/styles/usage.css)):
-the last 30 local days of tokens for Claude Code and Codex, read on demand from `GET /api/usage/history`.
+the token history of Claude Code, Codex and OpenCode, read on demand from `GET /api/usage/history?range=7d|30d|all`.
 
 - **Entry and exit:** the *Tokens today* label on the vitals is a link (underlined in `--arc-35`, text `--ink-2`). Kiosk
-  shows the label without a link. The page's "← Dashboard" goes back the way the other page views do.
-- **Bar:** "← Dashboard", "Updated hh:mm:ss" (the server's `generatedAt`), and a 44 px Refresh button. The page fetches
+  shows the label without a link. The page's Dashboard button (a drawn arrow and the word) goes back the way the other
+  page views do.
+- **Tabs:** 7 days · 30 days · All time, a real tab list (←/→, Home, End) under the title. The choice is in the address
+  (`&range=`), so a reload keeps it. Changing the tab adds no history entry. A range already read shows at once and refreshes behind.
+- **Bar:** Dashboard, "Updated hh:mm:ss" (the server's `generatedAt`), and a 44 px Refresh button. The page fetches
   when it mounts, on Refresh and every 5 minutes while it is open. A refresh keeps the page on screen at 60% opacity:
   no skeleton, no jump.
-- **Heading:** "Token usage", the period ("1 Nov 2026 to 30 Nov 2026 · 30 local days · Claude Code and Codex"), and one
-  line per source the HUD could not read ("No data from Codex: …"). An unreadable source is a note, never an error.
-- **Headline = input + output + cache write**, as on the vital. Cache read is always shown apart and is not part of
+- **Heading:** "Token usage", the period ("1 Nov 2026 to 30 Nov 2026 · 30 local days · Claude Code and Codex"), on All
+  time a line that says it covers only the transcripts still on this PC, and one line per source the HUD could not read ("No data from Codex: …"). An unreadable source is a note, never an error.
+- **Total = input + output + cache write**, as on the vital. Cache read is always shown apart and is not part of
   any share.
-- **Summary tiles** (vitals type: a label, a 24 px mono number, an 11 px mono line): 30-day total (exact count and cache
-  read below), Today (in · out · write · cache read), Daily average (over all 30 days, with the number of days with
-  usage), Busiest day, Top model (provider and share below). Compact numbers (`fmtTok`) on the tiles; the exact count
+- **Summary tiles** (vitals type: a label, a 24 px mono number, an 11 px mono line): the range's total (exact count and cache
+  read below), Today (in · out · write · cache read), Daily average (over all days of the range, with the number of days
+  with usage), Busiest day, Top model (provider and share below). Compact numbers (`fmtTok`) on the tiles; the exact count
   sits on the line below or in the tables.
-- **Chart:** hand-written SVG, 30 columns oldest first, each stacked by model with the top 5 models of the 30 days
-  plus Other. Bars at most 24 px wide, a 2 px gap between stacked parts, a 4 px round on the top end only, square at
+- **Chart:** hand-written SVG, oldest first, one column per day; All time draws weeks past about three
+  months, and then months, each stacked by model with the range's top 5 models plus Other. The table under it uses the same step. Bars at most 24 px wide, a 2 px gap between stacked parts, a 4 px round on the top end only, square at
   the baseline. Hairline grid in `--arc-15`, baseline `--arc-35`, ticks in 11 px mono `--ink-2` with clean compact
   values ("10M"). Day labels walk back from Today at least 56 px apart. 260 px tall, 200 px under 560 px wide. A
   legend above lists the series in stack order (bottom first).
-- **Series colours** (chart only; text stays in the inks). Slots go by 30-day rank, bottom of the stack first:
+- **Series colours** (chart only; text stays in the inks). Slots go by the rank in the range, bottom of the stack first:
 
   | Slot | Hex | From |
   |---|---|---|
@@ -287,17 +292,30 @@ the last 30 local days of tokens for Claude Code and Codex, read on demand from 
   chart is one tab stop; ←/→ move between days, Home/End jump to the ends, Escape hides the tooltip. The focused
   column shows a 2 px `--arc` ring; the hovered one lifts with an `--arc-06` wash. Each column's accessible name holds
   the same text, and the tables hold every value, so nothing is behind a hover.
-- **Model table:** provider badge, model (short name, the full id under it in mono, the series key beside it), input,
-  output, cache write, cache read, headline and share (one decimal, "<0.1%" for tiny non-zero shares), and a total
-  row. Two rows with the same short name add the provider ("opus 5.5 · Bedrock").
-- **Per-day table:** newest first: day, headline, input, output, cache write, cache read and the day's top model. Days
+- **Model table:** model (the series key, the short name, the full id under it in mono), total, share (one decimal,
+  "<0.1%" for tiny non-zero shares), input, output, cache write, cache read and provider, and a total row. The answer
+  comes first, so a phone shows it without scrolling. Phones drop the full id. Two rows with the same short name add the provider ("opus 5.5 · Bedrock").
+- **Per-day (week, month) table:** newest first: day, total, input, output, cache write, cache read and the day's top model. Days
   without usage are dimmed to `--ink-3`.
 - **Tables** use exact integers in tabular mono, right-aligned. Under about 1000 px they scroll sideways inside their
-  panel, with a shade at the edge that has more columns. The page itself never scrolls sideways.
-- **States:** loading ("Loading the last 30 days…"), empty ("No token usage in the last 30 days."), error (the
+  panel, the first column stays in place, and a shade marks the edge that has more columns. The page itself never scrolls sideways.
+- **States:** loading and empty, each naming the range, error (the
   route's message and Try again; after a failed refresh the last numbers stay, with the time they are from).
 - **Discreet display:** the page shell shows its masked card instead of the page. If discreet turns on while the page
   is open, the numbers and model names are hidden and no fetch runs.
+
+### Inspector
+
+One session or subagent in full, opened from a card, a row, a node or a banner ([src/web/inspector/](../src/web/inspector/)).
+
+- **Place:** from 1440 px it docks in the Plans column (400 px, or 640 px when widened) and covers nothing. At 900–1439 px
+  it lies over the right edge, below the top bar, and the banners give it room. Under 600 px it is full screen.
+- **First:** what the session needs, with **Answer in VS Code**, then its facts. The back button names where it goes.
+
+### Activity page
+
+`/?view=activity`: every session by state, with the same words, glyphs and type scale as the dashboard. Times use the
+24-hour clock.
 
 ### Session card (up to 8 open sessions)
 
@@ -336,10 +354,14 @@ the last 30 local days of tokens for Claude Code and Codex, read on demand from 
 
 ### Subagent rows
 
-- **One row:** a glyph (a spinning ring while running, a check when done), the type in violet and the
-  description, model, tokens, context %, and "Running 2:14" or "Done".
+- **One row:** a glyph, the type in violet and the description, model, tokens, context %, and the state with its time.
+  A click or Enter opens the Inspector on it.
+- **States:** Running (spinning ring), Done (check), **Asleep** (crescent, muted: silent for 10 minutes with no open tool,
+  or 30 minutes with one), Stopped (muted) and **Failed** (a cross in a circle, red). An asleep subagent does not count as
+  running anywhere, and goes back to Running with its next message.
 - **Indenting:** by depth, 20 px per level with an elbow line, for 3 levels. Deeper ones fold into "+n more, deeper".
-- **Folding:** finished ones beyond the newest 4 fold into "+n earlier finished".
+- **Folding:** finished ones beyond the newest 4 fold into "+n earlier finished" ("ended" when some did not finish).
+  Failed ones never fold.
 - **Finish:** the ring closes into a check that glows green for 1.5 s.
 
 ### Compact rows (more than 8 open sessions)
@@ -355,6 +377,8 @@ the last 30 local days of tokens for Claude Code and Codex, read on demand from 
   - context %;
   - "+n" running subagents.
 - **Needs you:** a red tint and a breathing left edge.
+- **Actions:** a click opens the Inspector. Inspect and Open in VS Code sit at the end of the row and show on hover or
+  focus.
 - **Narrow:** at panel widths of 720 px and below, the model column and the needs-you timer move out of the row.
   The banner and the full card show the timer. At 560 px and below, the title and its controls take the first line.
   Status, tokens and context sit below.
@@ -394,13 +418,16 @@ the last 30 local days of tokens for Claude Code and Codex, read on demand from 
   - ended: dashed and dimmed, with the letter still readable;
   - running subagent: violet, with a spinner;
   - finished subagent: green, at 80%;
-  - satellite: "+n" finished subagents, dashed; a click expands it.
+  - asleep and stopped subagents: muted, with the crescent or stop glyph;
+  - failed subagent: red, with the cross; it never folds;
+  - satellite: "+n" finished (or "ended") subagents, dashed; a click expands it.
 - **Labels:** the title (or subagent type) and "model · context · tokens".
   - They sit on the side away from the hub.
   - They never cover another node, another label, the hub or the panel edge.
   - They keep last frame's place while it still fits.
   - **When crowded** (more than 12 nodes, or nodes under 70 px apart): a short title (18 characters) with "context ·
     tokens", or only the context number.
+  - A node that needs you always keeps a short name, is never dimmed and is drawn on top.
   - Project names are placed after the node labels. A project name that finds no free stretch of arc is left to the
     node cards.
 - **Edges:**
@@ -421,7 +448,10 @@ the last 30 local days of tokens for Claude Code and Codex, read on demand from 
   - **Keys:** the arrow keys move between nodes, Enter pins, Escape unpins.
 - **Density:** a parent keeps its 3 newest finished subagents in view, and older ones fold into a satellite. Above
   40 nodes every finished one folds.
-- **Legend:** along the bottom, from 560 px wide.
+- **Key:** along the bottom, only the states, provider letters and lines that are on the map now. The map keeps that space
+  free. Under 560 px wide or 400 px high a **Key** button opens it over the map instead.
+- **Height:** at 900–1100 px wide the map takes the height that still leaves the first plan title above the fold. Under
+  560 px it grows with more than 14 nodes, up to 640 px.
 - **Empty:** the hub and "No active sessions · systems nominal".
 - **Default view:** the network when any open session has subagents, the cards otherwise. Windows under 600 px wide
   with more than 8 open sessions get the cards. The switch is remembered, and `?view=` overrides it.

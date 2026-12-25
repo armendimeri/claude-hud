@@ -12,7 +12,7 @@ import { h, setAttr, show, txt } from '../components/dom.mjs';
 import { fmtDur } from '../components/format.mjs';
 import { glyph, icon } from '../components/status.mjs';
 import { ORBIT, createLayout, estimateLabelWidth, placeLabels, platformRadius, slotCapacity, slotOffset } from './layout.mjs';
-import { LIMIT_WARN_PCT, STATE, accessibleName, diffModels, entityKey, projectSnapshot, projectVitals, resetText } from './projection.mjs';
+import { LIMIT_WARN_PCT, STATE, shownState, accessibleName, diffModels, entityKey, projectSnapshot, projectVitals, resetText } from './projection.mjs';
 import { createPost } from './post.mjs';
 
 export const VENDOR_URL = '../vendor/three/three.module.min.js';
@@ -41,6 +41,9 @@ const LOOK = {
   ended: { c: 'dim', k: 0.4, r: 1.0, cs: 0.95 },
   sub: { c: 'agent', k: 1.0, r: 0.72, cs: 0.85 },
   'sub-done': { c: 'ok', k: 0.65, r: 0.66, cs: 0.75 },
+  'sub-asleep': { c: 'dim', k: 0.45, r: 0.66, cs: 0.75 },
+  'sub-stopped': { c: 'dim', k: 0.45, r: 0.66, cs: 0.75 },
+  'sub-failed': { c: 'alert', k: 0.65, r: 0.66, cs: 0.75 },
   sat: { c: 'arc', k: 0.55, r: 0.85, cs: 0 },
 };
 // Link styles: width in CSS px, style 0 solid / 1 dashed double rail.
@@ -416,7 +419,7 @@ export function mountScene(host, options = {}) {
     return rec;
   }
   function updateRow(rec, e) {
-    const t = textFor(e), st = STATE[e.state] || STATE.idle;
+    const t = textFor(e), st = STATE[shownState(e)] || STATE.idle;
     if (rec.glyphName !== st.glyph) { rec.glyphName = st.glyph; rec.icon.replaceChildren(glyph(st.glyph)); }
     rec.el.dataset.s = e.state;
     rec.el.dataset.c = st.color;
@@ -1051,7 +1054,7 @@ export function mountScene(host, options = {}) {
       return rec;
     }
     function styleNode(rec, e, place) {
-      const look = LOOK[e.state] || LOOK.idle;
+      const look = LOOK[shownState(e)] || LOOK.idle;
       rec.look = look; rec.state = e.state; rec.kind = e.kind;
       const col = colorOf(look.c);
       for (const mat of rec.mats) if (mat !== rec.beamMat && mat !== rec.ping.material && mat !== rec.ping2.material) (mat.color || mat.uniforms?.uColor?.value)?.copy(col);
@@ -1247,7 +1250,7 @@ export function mountScene(host, options = {}) {
       for (const key of model.visible) {
         const e = model.byKey.get(key), n = nodes.get(key), place = world.nodes.get(key);
         if (!n || !place) continue;
-        const look = LOOK[e.state] || LOOK.idle;
+        const look = LOOK[shownState(e)] || LOOK.idle;
         if (place.depth === 0) {
           const p = platforms.get(e.groupKey);
           const dx = place.x - p.tx, dz = place.z - p.tz, len = Math.hypot(dx, dz) || 1;
@@ -1262,7 +1265,7 @@ export function mountScene(host, options = {}) {
         const to = model.byKey.get(l.to);
         if (l.kind === 'shell') { setLink('s:' + l.key, 'shell', l.from, l.to, new THREE.Vector3(a.tx, PAD_Y + 0.1, a.tz), new THREE.Vector3(b.tx, PAD_Y + 0.1, b.tz), HEX.ink); continue; }
         const kind = to.kind === 'sat' ? 'chip' : 'delegation';
-        const color = to.kind === 'sat' ? HEX.arc : to.state === 'sub-done' ? HEX.ok : HEX.agent;
+        const color = to.kind === 'sat' ? HEX.arc : to.state === 'sub-done' ? HEX[LOOK[shownState(to)].c] : HEX.agent;
         setLink('d:' + l.key, kind, l.from, l.to, new THREE.Vector3(a.tx, a.coreY + (a.raised ? 0.3 : 0.55), a.tz), new THREE.Vector3(b.tx, b.coreY - (b.kind === 'sat' ? 0 : 0.5), b.tz), color, { state: to.state, startedAt: to.sortKey });
       }
       for (const [key, link] of links) if (!link.seen) links.delete(key);
@@ -1459,7 +1462,7 @@ export function mountScene(host, options = {}) {
       return rec;
     }
     function fillLabel(rec, e, typed = 1) {
-      const t = textFor(e), st = STATE[e.state] || STATE.idle, look = LOOK[e.state] || LOOK.idle;
+      const t = textFor(e), st = STATE[shownState(e)] || STATE.idle, look = LOOK[shownState(e)] || LOOK.idle;
       const full = t.title || '';
       const shown = typed >= 1 ? full : full.slice(0, Math.ceil(full.length * typed)) + (typed > 0 ? '▍' : '');
       const sig = `${shown}|${st.word}|${look.c}|${typed >= 1}`;
@@ -1620,7 +1623,7 @@ export function mountScene(host, options = {}) {
         if (!s || !rec || s.behind) continue;
         const prio = key === selectedKey() ? 0 : e.state === 'needs-you' ? 1 : e.tool && e.state === 'working' ? 2 : STATE[e.state]?.prio ?? 6;
         const t = textFor(e);
-        items.push({ key, x: s.x - rect.x, y: s.y - rect.y, r: s.r, w: Math.min(204, Math.round(estimateLabelWidth(t.title, e.state) * 1.16)), prio,
+        items.push({ key, x: s.x - rect.x, y: s.y - rect.y, r: s.r, w: Math.min(204, Math.round(estimateLabelWidth(t.title, shownState(e)) * 1.16)), prio,
           must: e.state === 'needs-you', selected: key === selectedKey(), label: e.kind !== 'sat' && rec.appear > 0.6 });
       }
       const ranked = items.filter(item => item.label).sort((a, b) => a.prio - b.prio);
@@ -1659,7 +1662,7 @@ export function mountScene(host, options = {}) {
         rec.root.classList.toggle('is-dim', dim);
         rec.root.classList.toggle('is-lit', !!lineage && lineage.has(key) && key !== selectedKey());
         txt(rec.time, typed >= 1 ? labelTime(e) : '');
-        drawLeader(s, { x, y, w: box.w, h: 38 }, LOOK[e.state]?.c || 'arc', typed, dim);
+        drawLeader(s, { x, y, w: box.w, h: 38 }, LOOK[shownState(e)]?.c || 'arc', typed, dim);
       }
       for (const key of [...labelEls.keys()]) if (!nodes.has(key)) { labelEls.get(key).root.remove(); labelEls.delete(key); }
       // Folded groups: a "+n" chip on the dashed pad, at the end of its link.
@@ -1967,7 +1970,7 @@ export function mountScene(host, options = {}) {
       placeAll();
       const count = model.entities.filter(e => e.state === 'working' || e.state === 'needs-you' || e.state === 'sub').length;
       const c = opening() ? Math.round(count * ease(span(op, 0.6, 1.6))) : count;
-      txt(ro.word, `${c} AGENTS WORKING`);
+      txt(ro.word, `${c} ${c === 1 ? 'AGENT' : 'AGENTS'} WORKING`);
       readout.dataset.wait = anyWait ? '1' : '';
       readout.style.opacity = String(ease(span(op, 0.5, 1.2)));
       const bannerProgress = span(op, 1.72, 2.18);

@@ -221,6 +221,15 @@ The last completed turn's duration appears beside the line when the HUD knows it
 A session that has finished its turn but still has a subagent running reads **Agents working**, in violet, where it
 would say Idle: it isn't waiting for you. The reactor's ring counts it with the busy ones.
 
+A subagent that goes silent for 10 minutes with no tool open (30 minutes with one) reads **Asleep** and no longer counts
+as running. One that was killed reads **Stopped**, and one that ended in an error reads **Failed**. An asleep subagent
+returns to Running as soon as it works again. A session that stays silent for 10 minutes in the same way reads Idle.
+
+**Usage** opens from the *Tokens today* label. Its tabs show the last 7 days, the last 30 days or all time, by model and
+by day (longer histories are drawn by week or month). All time covers the transcripts still on this PC: Claude Code
+deletes old ones after `cleanupPeriodDays`. The HUD reads the history once in the background, 10 seconds after it
+starts, so the page opens at once. `HUD_HISTORY_WARM_MS=0` turns that read off, and the first visit then waits for it.
+
 A session that hasn't done anything yet appears after 8 seconds, or as soon as it works (a prompt, a tool, a new
 transcript line), so an old conversation that the editor opens for a moment never shows up, writes no feed line and
 plays no sound. An ended conversation that gets a new process reopens the same way. A subagent that only a hook has

@@ -1,6 +1,6 @@
 import { h, s, setAttr, setData, show, txt } from './dom.mjs';
 import { fmtAge, fmtClock, fmtInt, fmtPct, fmtTok, plural, shortModel } from './format.mjs';
-import { headline } from '../data/selectors.mjs';
+import { countSessions, headline, subState } from '../data/selectors.mjs';
 import { arcD } from './geometry.mjs';
 import { shownSessions, viewStatus } from './sessions.mjs';
 import { provBadge } from './status.mjs';
@@ -67,8 +67,8 @@ export function createVitalsComponents({ now, odo }) {
     const sub2 = h('div', { class: 'vital-s', 'data-tip-if': 'trunc' }); T.el.append(sub2);
     // Tokens today opens the Usage page (/?view=usage). The label keeps its exact text, so lookups by label still work.
     const usageLink = opts.usageLink !== false && typeof document !== 'undefined' && !document.documentElement.classList.contains('kiosk')
-      ? h('a', { class: 'vital-link', href: usageHref(), 'aria-label': 'Tokens today: open the 30-day usage history',
-        style: 'color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--arc-35);text-underline-offset:3px;padding:4px 0;margin:-4px 0', text: 'Tokens today' })
+      ? h('a', { class: 'vital-link', href: usageHref(), 'aria-label': 'Tokens today: open the usage history',
+        style: 'color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--arc-35);text-underline-offset:3px;padding:6px 0;margin:-6px 0', text: 'Tokens today' })
       : null;
     if (usageLink) T.el.querySelector('.vital-l').replaceChildren(usageLink);
     const acctRows = h('div', { class: 'acct' });
@@ -80,18 +80,21 @@ export function createVitalsComponents({ now, odo }) {
     };
     const five = meter('5-hour'), week = meter('Weekly');
     acctRows.append(...five.row, ...week.row);
+    const failedLine = h('span', { class: 'vital-s vital-fail c-alert', hidden: true });   // on its own line, so it is never cut off
+    A.el.append(failedLine);
     const el = h('div', { class: 'vitals' }, N.el, S.el, A.el, P.el, T.el, acct);
     return {
       el,
       update(st, o = {}) {
         const t = st.totals || {}, from = o.boot ? { from: 0 } : undefined;
-        const live = (st.sessions || []).filter(x => x.status !== 'ended');
-        const idle = live.filter(x => viewStatus(x) === 'idle').length, waiting = live.filter(x => viewStatus(x) === 'agents').length;
+        const { busy, idle } = countSessions(st.sessions || []);
         S.n.set(String(t.sessions || 0), from);
-        txt(S.sub, `${(t.busy || 0) + waiting} busy · ${idle} idle`);   // a parent waiting on its subagents counts with busy (D6)
-        const doneSubs = shownSessions(st.sessions || [], now()).reduce((n, x) => n + (x.subagents || []).filter(a => a.state === 'done').length, 0);   // the same sessions the network draws
+        txt(S.sub, `${busy} busy · ${idle} idle`);   // a parent waiting on its subagents counts with busy (D6)
+        const ended = { done: 0, failed: 0 };
+        for (const x of shownSessions(st.sessions || [], now())) for (const a of x.subagents || []) ended[subState(a)] = (ended[subState(a)] || 0) + 1;   // the same sessions the network draws
         A.n.set(String(t.subagentsRunning || 0), from);
-        txt(A.sub, `running · ${doneSubs} finished`);
+        txt(A.sub, `running · ${ended.done} finished`);
+        txt(failedLine, ended.failed ? `${ended.failed} failed` : ''); show(failedLine, ended.failed > 0);
         const tt = t.tokensToday || {};
         T.n.set(fmtTok(headline(tt)), from);
         txt(T.sub, `in ${fmtTok(tt.input)} · out ${fmtTok(tt.output)} · write ${fmtTok(tt.cacheWrite)}`);
@@ -99,7 +102,7 @@ export function createVitalsComponents({ now, odo }) {
         if (usageLink) setAttr(usageLink, 'href', usageHref());
         N.n.set(String(t.needsYou || 0), from);
         N.num.classList.toggle('alert', (t.needsYou || 0) > 0);
-        txt(N.sub, t.plansNeedingYou ? `sessions + ${plural(t.plansNeedingYou, 'plan', 'plans')}` : 'sessions');
+        txt(N.sub, t.plansNeedingYou ? `${t.needsYou === 1 ? 'session' : 'sessions'} + ${plural(t.plansNeedingYou, 'plan', 'plans')}` : t.needsYou === 1 ? 'session' : 'sessions');
         P.n.set(String(t.plansInProgress || 0), from);
         txt(P.sub, `in progress of ${(st.plans || []).length}`);
         for (const e of [S.sub, A.sub, T.sub, N.sub, P.sub, sub2]) e.dataset.tip = e.textContent;

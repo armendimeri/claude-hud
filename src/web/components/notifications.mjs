@@ -15,7 +15,9 @@ export function happenings(prev, next) {
     const ps = new Map((p.subagents || []).map(a => [a.id, a]));
     for (const a of x.subagents || []) {
       const q = ps.get(a.id);
-      if (!q) { if (a.state === 'running') out.push({ type: 'sub-start', x, a }); } else if (q.state === 'running' && a.state === 'done') out.push({ type: 'sub-done', x, a });
+      if (!q) { if (a.state === 'running') out.push({ type: 'sub-start', x, a }); }
+      else if (a.outcome === 'failed' && q.outcome !== 'failed') out.push({ type: 'sub-failed', x, a });
+      else if (q.state === 'running' && a.state === 'done' && !a.outcome) out.push({ type: 'sub-done', x, a });
     }
   }
   const pp = new Map((prev.plans || []).map(pl => [boardPlanKey(pl), pl]));
@@ -134,6 +136,11 @@ export function createNotifications(lifetime, { discreet = () => false } = {}) {
           notify(`${title} warning`, e.alert.text, e.alert.id);
         } else if (e.type === 'sub-start') { if (sound) audio.play('agent'); }
         else if (e.type === 'sub-done') { if (sound) audio.play('done'); }
+        else if (e.type === 'sub-failed') {
+          if (sound) audio.play('ended');
+          if (speak) voice.say(discreet() ? 'An agent failed' : `An agent failed in ${e.x.project || 'a session'}`);
+          notify(`${e.x.project || 'A session'}: an agent failed`, [e.a.type, e.a.description].filter(Boolean).join(': '), 'failed-' + e.a.id);
+        }
         else if (e.type === 'session-start') { if (sound) audio.play('session'); }
         else if (e.type === 'session-end') { if (sound) audio.play('ended'); }
         else if (e.type === 'all-idle') {

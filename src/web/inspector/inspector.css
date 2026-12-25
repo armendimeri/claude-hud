@@ -54,7 +54,7 @@
 .insp-crumb-sep { flex: none; color: var(--ink-3); }
 .insp-link { padding: 0; border: 0; background: none; color: var(--arc); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; text-align: left; }
 .insp-link:hover { color: var(--ink); }
-.insp-link:focus-visible, .insp-subs .sub:focus-visible, .insp-sub-row:focus-visible, .insp-copy:focus-visible { outline: 2px solid var(--arc); outline-offset: 2px; }
+.insp-link:focus-visible, .insp-subs .sub:focus-visible, .insp-sub-row:focus-visible, .insp-copy:focus-visible, .insp-folder-open:focus-visible { outline: 2px solid var(--arc); outline-offset: 2px; }
 
 /* Attention strip (H1, D3): the red frame of a needs-you card, an icon and the reason, the exact tool call, where to answer. */
 .insp-attn { display: flex; flex-direction: column; gap: 4px; padding: 12px; border: 1px solid color-mix(in srgb, var(--alert) 55%, transparent); background: color-mix(in srgb, var(--alert) 6%, transparent); box-shadow: inset 0 0 28px color-mix(in srgb, var(--alert) 18%, transparent); }
@@ -65,6 +65,7 @@
 .insp-attn-timer { min-width: 4ch; text-align: right; font: 400 13px/20px var(--f-mono); }
 .insp-attn-tool { margin: 0; padding-left: 24px; font: 400 13px/20px var(--f-mono); color: var(--ink); overflow-wrap: anywhere; }
 .insp-attn-where { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--ink); font: 400 13px/20px var(--f-body); }
+.insp-attn-open { gap: 8px; }
 .insp-attn-icon { display: flex; color: var(--ink-2); }
 .insp-attn-icon .ic { width: 16px; height: 16px; }
 .insp-overview:not([data-folded=true]) .insp-card[data-attention=true] .insp-now { display: none; }
@@ -104,10 +105,10 @@
 .insp-fact[data-part=folder] .insp-fact-d { flex-wrap: nowrap; align-items: center; justify-content: space-between; }
 .insp-fact[data-part=folder] .insp-fact-v { flex: 1; min-width: 0; }
 /* Folder Copy: 32 px drawn circle, 44 px hit area, on the value's line (negative margins keep the row at its own height). */
-.insp-copy { position: relative; flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -12px -6px -12px 0; padding: 0; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; }
-.insp-copy::before { content: ""; position: absolute; inset: 6px; border: 1px solid var(--line); border-radius: 50%; }
-.insp-copy:hover { color: var(--ink); }
-.insp-copy:hover::before { border-color: var(--arc-35); }
+:is(.insp-copy, .insp-folder-open) { position: relative; flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -12px -6px -12px 0; padding: 0; border: 0; background: transparent; color: var(--ink-2); cursor: pointer; }
+:is(.insp-copy, .insp-folder-open)::before { content: ""; position: absolute; inset: 6px; border: 1px solid var(--line); border-radius: 50%; }
+:is(.insp-copy, .insp-folder-open):hover { color: var(--ink); }
+:is(.insp-copy, .insp-folder-open):hover::before { border-color: var(--arc-35); }
 .insp-copy[data-state=copied] { color: var(--ok); }
 
 .insp-activity { display: flex; align-items: center; gap: 12px; }

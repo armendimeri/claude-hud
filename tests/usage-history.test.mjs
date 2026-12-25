@@ -230,7 +230,7 @@ async function liveRead(roots, codexRoots) {
   const noop = () => {};
   const claude = createClaudeTranscripts({ roots, lifetime, reader, summarizeTool: () => '', findSession: () => null,
     onRecentSession: noop, onActivity: noop, onTool: noop, collectPrompt: noop, onAgentCall: noop, onAgentResult: noop,
-    onAttach: noop, onCwd: noop, onSubagentMeta: noop, findOrAssignSubagent: noop, closeSub: noop, onChange: noop });
+    onAttach: noop, onCwd: noop, onSubagentMeta: noop, findOrAssignSubagent: noop, closeSub: noop, closeFromRecord: noop, onAgentNotice: noop, onSubWork: noop, applyNotices: noop, onChange: noop });
   const codex = createCodexRollouts({ directories: codexRoots, lifetime, reader, redact: s => s, summarizeTool: () => '',
     onSession: (t, id) => ({ id }), onCwd: noop, onActivity: noop, onStatus: noop, onTool: noop, onToolDone: noop, onIdle: noop, onChange: noop });
   await claude.scanRecentTranscripts();
@@ -290,7 +290,7 @@ function liveByWatch(roots) {
   const noop = () => {};
   const claude = createClaudeTranscripts({ roots, lifetime, reader, summarizeTool: () => '', findSession: () => null,
     onRecentSession: noop, onActivity: noop, onTool: noop, collectPrompt: noop, onAgentCall: noop, onAgentResult: noop,
-    onAttach: noop, onCwd: noop, onSubagentMeta: noop, findOrAssignSubagent: noop, closeSub: noop, onChange: noop });
+    onAttach: noop, onCwd: noop, onSubagentMeta: noop, findOrAssignSubagent: noop, closeSub: noop, closeFromRecord: noop, onAgentNotice: noop, onSubWork: noop, applyNotices: noop, onChange: noop });
   claude.watch();
   return {
     reader,
@@ -532,7 +532,7 @@ test('the route: contract shape, the 60 s cache, a shared scan and a readable 50
   let failing = false;
   const source = {
     readSnapshot: () => ({ uptime: 0, totals: { sessions: 0 }, version: 'test' }), subscribeUpdates: () => () => {},
-    readUsageHistory: () => failing ? Promise.reject(new Error('C:\\Users\\someone\\secret path')) : history.read(),
+    readUsageHistory: options => failing ? Promise.reject(new Error('C:\\Users\\someone\\secret path')) : history.read(options),
   };
   const server = createHttpServer({ config: { host: '127.0.0.1', hostname: '127.0.0.1', port: 0, lan: false }, source, writer: {} });
   const { port } = await server.start();
@@ -546,7 +546,7 @@ test('the route: contract shape, the 60 s cache, a shared scan and a readable 50
   const body = await r1.json();
   assert.deepEqual(await r2.json(), body);
   assert.equal(history.stats().scans, 1, 'concurrent requests share one scan');
-  assert.deepEqual(Object.keys(body), ['generatedAt', 'today', 'cutoffDay', 'days', 'sources', 'totals', 'models', 'daily']);
+  assert.deepEqual(Object.keys(body), ['generatedAt', 'range', 'today', 'cutoffDay', 'days', 'sources', 'totals', 'models', 'daily']);
   assert.deepEqual(Object.keys(body.models[0]), ['key', 'model', 'provider', 'agent', 'tokens', 'messages', 'firstAt', 'lastAt']);
   assert.deepEqual(body.models[0], { key: 'anthropic:claude-opus-5-5', model: 'claude-opus-5-5', provider: 'anthropic', agent: 'claude',
     tokens: tokens(1, 2, 3, 4), messages: 1, firstAt: NOW - HOUR, lastAt: NOW - HOUR });
@@ -601,4 +601,93 @@ test('the HUD serves the route in live and demo mode (isolated instances)', { ti
     const state = await (await fetch(hud.base + '/api/state')).json();
     assert.ok(!('usageHistory' in state) && !JSON.stringify(state).includes('"daily"'), 'history is not in the snapshot');
   }
+});
+
+test('ranges: one scan of all time answers every range, and the days they share are equal', async t => {
+  const dir = await tempDir(t);
+  const projects = path.join(dir, 'projects');
+  const days = [0, 3, 10, 45];
+  const file = age => path.join(projects, 'p', `d${age}.jsonl`);
+  for (const age of days) {
+    const at = NOW - HOUR - age * 24 * HOUR;
+    await writeFile(file(age), [claudeLine({ id: `m${age}`, model: 'claude-opus-5-5', ts: at, tok: [age + 1, 0, 0, 0] })], { mtime: at });
+  }
+  let now = NOW;
+  const history = createUsageHistory({ roots: [{ projects }], clock: () => now });
+  const week = await history.read({ range: '7d' });
+  assert.deepEqual([week.range, week.days, week.cutoffDay, week.totals.input, week.sources.claude.files], ['7d', 7, '2026-11-24', 5, 2]);
+  assert.equal(history.stats().filesOpened, 2, 'older files are not opened for 7 days');
+  const all = await history.read({ range: 'all' });
+  assert.deepEqual([all.range, all.days, all.cutoffDay, all.today, all.totals.input], ['all', 46, '2026-10-16', '2026-11-30', 1 + 4 + 11 + 46]);
+  assert.equal(all.daily[0].tokens.input, 46, 'all time starts on the first day with usage');
+  assert.equal(history.stats().filesOpened, 4, 'only the older files were still to read');
+  const month = await history.read();
+  assert.equal(history.stats().scans, 2, '30 days came with the scan of all time');
+  assert.deepEqual([month.range, month.days, month.totals.input], ['30d', 30, 16]);
+  assert.deepEqual(month.daily, all.daily.slice(-30));
+  assert.deepEqual((await history.read({ range: '7d' })).daily, all.daily.slice(-7));
+
+  // After the TTL, any range refreshes all of them in one scan, and only the changed file is read again.
+  now += 61_000;
+  await fs.appendFile(file(0), claudeLine({ id: 'new', model: 'claude-opus-5-5', ts: NOW, tok: [100, 0, 0, 0] }) + '\n');
+  assert.equal((await history.read({ range: '7d' })).totals.input, 105);
+  assert.equal((await history.read({ range: 'all' })).totals.input, 162);
+  assert.deepEqual([history.stats().scans, history.stats().filesOpened], [3, 5]);
+  await assert.rejects(history.read({ range: '90d' }), RangeError);
+});
+
+test('all time with no usage is just today', async t => {
+  const res = await createUsageHistory({ roots: [{ projects: path.join(await tempDir(t), 'none') }], clock: () => NOW }).read({ range: 'all' });
+  assert.deepEqual([res.days, res.cutoffDay, res.models], [1, '2026-11-30', []]);
+});
+
+test('cached: the last numbers of today come back at once, marked stale while a refresh runs', async t => {
+  const dir = await tempDir(t);
+  const projects = path.join(dir, 'projects'), file = path.join(projects, 'p', 's.jsonl');
+  await writeFile(file, [claudeLine({ id: 'a', model: 'claude-opus-5-5', ts: NOW - HOUR, tok: [1, 0, 0, 0] })], { mtime: NOW - HOUR });
+  let now = NOW;
+  const history = createUsageHistory({ roots: [{ projects }], clock: () => now });
+  assert.equal((await history.read({ cached: true })).stale, undefined, 'the first one is scanned');
+  now += 10 * 60_000;
+  await fs.appendFile(file, claudeLine({ id: 'b', model: 'claude-opus-5-5', ts: NOW, tok: [2, 0, 0, 0] }) + '\n');
+  const old = await history.read({ cached: true });
+  assert.deepEqual([old.stale, old.totals.input, old.generatedAt], [true, 1, NOW]);
+  const fresh = await history.read();
+  assert.deepEqual([fresh.stale, fresh.totals.input, history.stats().scans], [undefined, 3, 2], 'the wait joins the refresh already running');
+  now += 24 * HOUR;
+  assert.equal((await history.read({ cached: true })).today, '2026-12-01', "yesterday's response is never served");
+});
+
+test('two ranges asked for together read each file once', async t => {
+  const dir = await tempDir(t);
+  const projects = path.join(dir, 'projects');
+  for (let i = 0; i < 12; i++) await writeFile(path.join(projects, 'p', `${i}.jsonl`), [claudeLine({ id: `m${i}`, model: 'claude-opus-5-5', ts: NOW - HOUR, tok: [1, 0, 0, 0] })], { mtime: NOW - HOUR });
+  const history = createUsageHistory({ roots: [{ projects }], clock: () => NOW });
+  const [a, b] = await Promise.all([history.read({ range: '7d' }), history.read({ range: 'all' })]);
+  assert.deepEqual([a.totals.input, b.totals.input, history.stats().filesOpened], [12, 12, 12]);
+});
+
+test('the HUD warms the history after startup, serves each range and refuses others', { timeout: 60_000 }, async t => {
+  const hud = await startHud({ start: false, env: { HUD_HISTORY_WARM_MS: '50' } });
+  t.after(() => hud.close());
+  const project = path.join(hud.claude, 'projects', 'p');
+  await writeFile(path.join(project, 's.jsonl'), [claudeLine({ id: 'a', model: 'claude-opus-5-5', ts: Date.now() - 1000, tok: [5, 0, 0, 0] })]);
+  await hud.restart();
+  const get = async q => { const r = await fetch(hud.base + '/api/usage/history' + q); return [r.status, await r.json()]; };
+  const [, warm] = await get('?range=all&cached=1');
+  assert.equal(warm.totals.input, 5);
+  for (const range of ['7d', '30d', 'all']) {
+    const [status, body] = await get('?range=' + range);
+    assert.deepEqual([status, body.range, body.totals.input], [200, range, 5]);
+  }
+  const [status, body] = await get('?range=90d');
+  assert.deepEqual([status, body.error], [400, 'Unknown range. Use 7d, 30d or all.']);
+  assert.equal(hud.stderr(), '');
+});
+
+test('demo ranges are slices of the same days', () => {
+  const [week, month, all] = ['7d', '30d', 'all'].map(range => demoUsageHistory(NOW, range));
+  assert.deepEqual([week.days, month.days, all.days], [7, 30, 140]);
+  assert.deepEqual(week.daily, month.daily.slice(-7));
+  assert.deepEqual(month.daily, all.daily.slice(-30));
 });

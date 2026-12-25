@@ -44,6 +44,8 @@ export const GLYPHS = {
   ended: [['rect', { x: 3.5, y: 3.5, width: 9, height: 9 }], ['path', { d: 'M6 8h4' }]],
   running: [['circle', { cx: 8, cy: 8, r: 5.5, 'stroke-dasharray': '7 4.5' }]],
   done: [['circle', { cx: 8, cy: 8, r: 6 }], ['path', { d: 'M5.2 8.2l1.9 1.9 3.8-4' }]],
+  asleep: [['path', { d: 'M13 9.8A5.6 5.6 0 1 1 6.2 3a4.5 4.5 0 0 0 6.8 6.8z' }]],
+  failed: [['circle', { cx: 8, cy: 8, r: 6 }], ['path', { d: 'M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2' }]],
   todo: [['path', { d: HEX16, 'stroke-dasharray': '2 2' }]],
   inprog: [['path', { d: HEX16 }], ['circle', { cx: 8, cy: 8, r: 1.8, class: 'gf' }]],
   handoff: [['circle', { cx: 8, cy: 8, r: 6 }], ['path', { d: 'M5.5 8h5M8.6 5.8L10.8 8l-2.2 2.2' }]],
@@ -60,6 +62,7 @@ export function glyph(name) {
 export const STATUS = {
   'needs-you': ['needs', 'Needs you', 'alert'], busy: ['busy', 'Busy', 'amber'], idle: ['idle', 'Idle', 'arc'], ended: ['ended', 'Ended', 'dim'],
   agents: ['running', 'Agents working', 'agent'], running: ['running', 'Running', 'agent'], done: ['done', 'Done', 'ok'],
+  asleep: ['asleep', 'Asleep', 'dim'], stopped: ['ended', 'Stopped', 'dim'], failed: ['failed', 'Failed', 'alert'],
   todo: ['todo', 'Todo', 'dim'], 'in-progress': ['inprog', 'In progress', 'arc'], 'handed-off': ['handoff', 'Handed off', 'ok'], accepted: ['done', 'Accepted', 'ok'],
   blocked: ['needs', 'Blocked', 'alert'], bounced: ['bounced', 'Bounced', 'alert'], partial: ['partial', 'Partial', 'amber'], unknown: ['unknown', 'Unknown', 'dim'],
 };

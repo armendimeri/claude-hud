@@ -138,7 +138,7 @@ export function createPlanComponents(tip) {
             mark(n, p.x, p.y, R),
             count ? badge(p.x - R * .72, p.y - R * .72, 'pn-active', 'pn-count', count > 99 ? '99+' : count, 8) : null,
             flags.map((flag, i) => s('g', { 'data-flag': flag },
-              badge(p.x + (i - (flags.length - 1) / 2) * 13, p.y + R - 1, 'pn-drift', 'pn-flag', BOARD_MARKS[flag][1], 6))),
+              badge(p.x + (i - (flags.length - 1) / 2) * 16, p.y + R - 1, 'pn-drift', 'pn-flag', BOARD_MARKS[flag][1], 7))),
             n.agent || input ? s('text', { class: 'pn-ag', x: p.x, y: p.y + R + 16 }, (input ? 'you' : n.agent).slice(0, 12)) : null);
           const peek = () => { if (g.getAttribute('aria-expanded') === 'false') tip.open(g, preview(n.id)); };
           const close = () => tip.close(g);

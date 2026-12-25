@@ -196,7 +196,8 @@ export function createLayout() {
 
 export const LABEL = Object.freeze({ gap: 6, extra: 30, margin: 4, nodePad: 5, selectedPad: 32, maxWidth: 176, height: 38 });
 
-const STATE_WORD = { 'needs-you': 'Needs you', working: 'Working', agents: 'Agents working', done: 'Done', idle: 'Idle', ended: 'Ended', sub: 'Working', 'sub-done': 'Done' };
+const STATE_WORD = { 'needs-you': 'Needs you', working: 'Working', agents: 'Agents working', done: 'Done', idle: 'Idle', ended: 'Ended', sub: 'Working', 'sub-done': 'Done',
+  'sub-asleep': 'Asleep', 'sub-stopped': 'Stopped', 'sub-failed': 'Failed' };
 /** Estimated plate width for a label. The browser audit measures the real box; this keeps placement DOM-free. */
 export function estimateLabelWidth(title, status = '') {
   const text = Math.max(String(title || '').length, 0);

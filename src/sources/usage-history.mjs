@@ -6,11 +6,11 @@ import fs from 'node:fs';
 import { API_REQUEST_CHAR_LIMIT, BEDROCK_MESSAGE_ID_PREFIX, PREFIX_BYTES, apiRequestModel, claudeTokens, codexTokens, isApiRequestLine,
   isBedrockMessageId, isSkippedLine, opencodeProvider, opencodeTokens } from './transcript-rules.mjs';
 
-// Token usage history (token-history P1): the last HISTORY_DAYS local calendar days of usage, per day and per model,
-// read on demand from the Claude Code transcripts and Codex rollouts already on disk. Read-only: it writes nothing.
+// Token usage history (token-history P1): usage per day and per model over the last 7 days, the last 30 days or all time
+// (every record still on disk), from the Claude Code transcripts and Codex rollouts. Read-only: it writes nothing.
 //
-// Nothing here runs at startup or in the background. The live engine imports this module on the first
-// GET /api/usage/history and the live tailer never imports it.
+// The live engine imports this module and warms it in the background shortly after startup, so opening the Usage page
+// doesn't wait for gigabytes of transcripts. The live tailer never imports it.
 //
 // Counting rules are the live "Tokens today" rules (src/sources/claude-transcripts.mjs, src/sources/codex-rollouts.mjs);
 // the line rules both share (skipped prefixes, api-request models, Bedrock ids, token fields) live in transcript-rules.mjs:
@@ -31,10 +31,19 @@ import { API_REQUEST_CHAR_LIMIT, BEDROCK_MESSAGE_ID_PREFIX, PREFIX_BYTES, apiReq
 //           Only the `message` table is read, through a read-only connection.
 // A record without a timestamp, or outside the window, is not counted. A final line without a newline is not read yet.
 //
-// Caching (D7): each file's day x model sums (and its message ids, for the session dedupe) are kept in memory, keyed by
-// path, size and mtime, and only changed files are read again; the session dedupe runs on the cached files at each scan. The assembled response is kept for `ttlMs` (60 s). Requests during a scan share it.
+// Caching (D7): each file's day x model sums for all its days (and its message ids, for the session dedupe) are kept in
+// memory, keyed by path, size and mtime, and only changed files are read again; the session dedupe runs on the cached
+// files at each scan. One scan answers its range and every shorter one, so the ranges always agree. The assembled
+// responses are kept for `ttlMs` (60 s); requests during a scan share it. `cached` returns the last response of today at
+// any age, marked `stale`, and refreshes it behind the caller's back.
 
 export const HISTORY_DAYS = 30;
+/** Range id -> local calendar days including today; null is every day with a record. Shortest first: each holds the ones before it. */
+export const HISTORY_RANGES = Object.freeze({ '7d': 7, '30d': HISTORY_DAYS, all: null });
+export const DEFAULT_RANGE = '30d';
+export const isHistoryRange = range => Object.hasOwn(HISTORY_RANGES, range);
+const RANGE_IDS = Object.keys(HISTORY_RANGES);
+const ALL_DAYS_MAX = 1830;    // five years: one record with a broken clock can't stretch the window without limit
 export const RESPONSE_TTL_MS = 60_000;
 
 const READ_BYTES = 1024 * 1024;
@@ -65,6 +74,16 @@ export function historyWindow(now, days = HISTORY_DAYS) {
     d.setDate(d.getDate() + 1);
   }
   return { today: dayKeys[days - 1], cutoffDay: dayKeys[0], cutoffStart, dayKeys };
+}
+
+/** The window of "all time": from the first day with usage in `cellsList` to today. */
+function allTimeWindow(now, cellsList) {
+  const today = dayKey(now);
+  let first = today;
+  for (const cells of cellsList) for (const day of cells.keys()) if (day < first) first = day;
+  const [y, m, d] = first.split('-').map(Number);
+  const days = Math.round((startOfDay(now) - new Date(y, m - 1, d).getTime()) / 86_400_000) + 1;   // rounded: a DST day is 23 or 25 h
+  return historyWindow(now, Math.min(days, ALL_DAYS_MAX));
 }
 
 /**
@@ -330,7 +349,7 @@ async function listCodexFiles(directories, signal) {
  * Builds the response from per-file cells. `entries` are {agent, cells, rootBedrock}.
  * Exported for the demo generator and tests; the shape is the PLAN contract.
  */
-export function assembleHistory({ now, window, entries, sources, redact = s => s }) {
+export function assembleHistory({ now, range = DEFAULT_RANGE, window, entries, sources, redact = s => s }) {
   const inWindow = new Set(window.dayKeys);
   const daily = new Map(window.dayKeys.map(day => [day, { day, tokens: zero(), byModel: {} }]));
   const models = new Map();
@@ -363,7 +382,7 @@ export function assembleHistory({ now, window, entries, sources, redact = s => s
     }
   }
   return {
-    generatedAt: now,
+    generatedAt: now, range,
     today: window.today, cutoffDay: window.cutoffDay, days: window.dayKeys.length,
     sources,
     totals,
@@ -386,11 +405,19 @@ export function assembleHistory({ now, window, entries, sources, redact = s => s
  */
 export function createUsageHistory({ roots = [], codexRoots = [], opencodeDbs = [], loadSqlite = () => import('node:sqlite'), redact = s => s, clock = Date.now, ttlMs = RESPONSE_TTL_MS,
   signal, task = fn => fn } = {}) {
-  const cache = new Map();     // lower-case path -> {key, file, agent, root, session, main, size, mtimeMs, cutoffDay, cells, ids | messages}
+  const cache = new Map();     // lower-case path -> {key, file, agent, root, session, main, size, mtimeMs, cells, ids | messages}
   const stats = { scans: 0, filesOpened: 0, bytesRead: 0, lastScanMs: 0 };
-  let response = null, inflight = null;
+  const responses = new Map(); // range -> its last response
+  const inflight = new Map();  // range being scanned -> promise of its response
+  const reading = new Map();   // key -> promise: scans of two ranges read a file once
+  let complete = false;        // every file was read once: from then on a scan costs the same for any range
 
-  async function readOne({ key, file, root, session, main }, agent, window) {
+  function readOnce(item, agent) {
+    let read = reading.get(item.key);
+    if (!read) reading.set(item.key, read = readOne(item, agent).finally(() => reading.delete(item.key)));
+    return read;
+  }
+  async function readOne({ key, file, root, session, main }, agent) {
     let fh;
     try { fh = await fsp.open(file, 'r'); } catch { return false; }
     try {
@@ -399,8 +426,8 @@ export function createUsageHistory({ roots = [], codexRoots = [], opencodeDbs = 
       stats.filesOpened++;
       stats.bytesRead += fst.size;
       const aggregate = agent === 'claude' ? aggregateClaudeFile : aggregateCodexFile;
-      const { cells, messages } = await aggregate(fh, fst.size, { cutoffDay: window.cutoffDay, signal });
-      const entry = { key, file, agent, root, session, main, size: fst.size, mtimeMs: fst.mtimeMs, cutoffDay: window.cutoffDay, cells };
+      const { cells, messages } = await aggregate(fh, fst.size, { signal });
+      const entry = { key, file, agent, root, session, main, size: fst.size, mtimeMs: fst.mtimeMs, cells };
       // The session dedupe needs a main transcript's ids only (its copies are always kept), and a subagent file's contributions.
       if (messages) { if (main) entry.ids = new Set(messages.keys()); else entry.messages = messages; }
       cache.set(key, entry);
@@ -414,7 +441,8 @@ export function createUsageHistory({ roots = [], codexRoots = [], opencodeDbs = 
     }
   }
 
-  async function scanSet(list, agent, window, seen, counts) {
+  /** Read the files of `list` that changed and were written since `since`. `seen` gets every file's key and mtime. */
+  async function scanSet(list, agent, since, seen) {
     const todo = [];
     for (const { file, root, session, main } of list) {
       if (signal?.aborted) throw new Error('HUD is closing');
@@ -422,18 +450,18 @@ export function createUsageHistory({ roots = [], codexRoots = [], opencodeDbs = 
       if (seen.has(key)) continue;           // the same file through two configured roots
       let st;
       try { st = await fsp.stat(file); } catch { continue; }
-      if (st.mtimeMs < window.cutoffStart) continue;   // D2: never opened
-      seen.add(key);
-      counts.files++;
+      seen.set(key, st.mtimeMs);
+      if (st.mtimeMs < since) continue;      // D2: never opened
       const hit = cache.get(key);
-      if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs && hit.cutoffDay <= window.cutoffDay) continue;
+      if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) continue;
       todo.push({ key, file, root, session, main });
     }
+    todo.sort((a, b) => seen.get(b.key) - seen.get(a.key));   // newest first: a shorter range asked for meanwhile is soon ready
     let next = 0;
     const worker = async () => {
       while (next < todo.length) {
         const item = todo[next++];
-        if (!(await readOne(item, agent, window)) && !cache.has(item.key)) { seen.delete(item.key); counts.files--; }
+        await readOnce(item, agent);         // a file that can't be read and never was is in no response
         await yieldToLoop();
       }
     };
@@ -443,50 +471,77 @@ export function createUsageHistory({ roots = [], codexRoots = [], opencodeDbs = 
     if (failed) throw failed.reason;
   }
 
-  const scan = task(async function scan() {
+  /** Scan for `range`; returns the responses of that range and of every shorter one. */
+  const scan = task(async function scan(range) {
     const started = clock();
-    const window = historyWindow(started);
+    const limit = HISTORY_RANGES[range] === null ? { cutoffStart: 0, cutoffDay: '' } : historyWindow(started, HISTORY_RANGES[range]);
     const [claude, codex] = [await listClaudeFiles(roots, signal), await listCodexFiles(codexRoots, signal)];
-    const seen = new Set();
-    const counts = { claude: { files: 0 }, codex: { files: 0 } };
-    await scanSet(claude.files, 'claude', window, seen, counts.claude);
-    await scanSet(codex.files, 'codex', window, seen, counts.codex);
-    for (const key of cache.keys()) if (!seen.has(key)) cache.delete(key);   // deleted, or now older than the cutoff
-    const cached = [...cache.values()];
-    const cells = dedupeClaudeSessions(cached);
-    const entries = cached.map((e, i) => ({ agent: e.agent, cells: cells[i], rootBedrock: !!e.root?.bedrock }));
-    const opencode = await readOpenCodeDbs(opencodeDbs, window, loadSqlite);
-    if (opencode) entries.push(...opencode.entries);
-    const result = assembleHistory({
-      now: clock(), window, entries, redact,
-      sources: { claude: { files: counts.claude.files, readable: claude.readable }, codex: { files: counts.codex.files, readable: codex.readable },
-        ...(opencode && { opencode: opencode.source }) },
-    });
+    const seen = new Map();
+    await scanSet(claude.files, 'claude', limit.cutoffStart, seen);
+    await scanSet(codex.files, 'codex', limit.cutoffStart, seen);
+    for (const key of cache.keys()) if (!seen.has(key)) cache.delete(key);   // deleted
+    const opencode = await readOpenCodeDbs(opencodeDbs, limit, loadSqlite);
+    if (range === 'all') complete = true;
+    const now = clock(), results = new Map();
+    for (const id of RANGE_IDS.slice(0, RANGE_IDS.indexOf(range) + 1)) {
+      const days = HISTORY_RANGES[id];
+      const fixed = days === null ? null : historyWindow(started, days);
+      const files = [...cache.values()].filter(e => !fixed || seen.get(e.key) >= fixed.cutoffStart);
+      const cells = dedupeClaudeSessions(files);
+      const entries = files.map((e, i) => ({ agent: e.agent, cells: cells[i], rootBedrock: !!e.root?.bedrock }));
+      if (opencode) entries.push(...opencode.entries);
+      const count = agent => files.reduce((n, e) => n + (e.agent === agent), 0);
+      results.set(id, assembleHistory({
+        now, range: id, window: fixed ?? allTimeWindow(started, entries.map(e => e.cells)), entries, redact,
+        sources: { claude: { files: count('claude'), readable: claude.readable }, codex: { files: count('codex'), readable: codex.readable },
+          ...(opencode && { opencode: opencode.source }) },
+      }));
+    }
     stats.scans++;
     stats.lastScanMs = clock() - started;
-    return result;
+    return results;
   });
 
   // A scan that crosses midnight describes the old day's window, and callers that joined it are already on the new day:
   // scan once more for the new day (nit d). Two midnights in one request can't happen, so a second scan is the last.
-  async function scanForToday() {
-    let result = await scan();
-    if (result && historyWindow(clock()).today !== result.today) result = await scan();
-    if (!result) throw new Error('HUD is closing');
-    return result;
+  async function scanForToday(range) {
+    let results = await scan(range);
+    if (results && dayKey(clock()) !== results.get(range).today) results = await scan(range);
+    if (!results) throw new Error('HUD is closing');
+    return results;
+  }
+  function refresh(range) {
+    const wide = complete ? 'all' : range;
+    let pending = inflight.get(wide);
+    if (!pending) {
+      pending = scanForToday(wide).then(results => {
+        // A scan of another range may have finished meanwhile: the newest numbers stay.
+        for (const [id, result] of results) if (!(responses.get(id)?.generatedAt > result.generatedAt)) responses.set(id, result);
+      }).finally(() => inflight.delete(wide));
+      inflight.set(wide, pending);
+    }
+    return pending.then(() => responses.get(range));
   }
 
-  /** The history response (PLAN contract). Cached for `ttlMs` within the same local day; concurrent calls share a scan. */
-  function read() {
-    const now = clock();
-    if (response && now - response.generatedAt < ttlMs && historyWindow(now).today === response.today) return Promise.resolve(response);
-    return inflight ??= scanForToday().then(result => {
-      response = result;
-      return result;
-    }).finally(() => { inflight = null; });
+  /**
+   * The history response of one range (PLAN contract). Kept for `ttlMs` within the same local day; concurrent calls
+   * share a scan. With `cached`, today's last response comes back at once whatever its age: `stale: true` says that a
+   * refresh is running, which a call without `cached` waits for.
+   */
+  async function read({ range = DEFAULT_RANGE, cached = false } = {}) {
+    if (!isHistoryRange(range)) throw new RangeError('Unknown history range');
+    const now = clock(), last = responses.get(range);
+    if (last && last.today === dayKey(now)) {
+      if (now - last.generatedAt < ttlMs) return last;
+      if (cached) { refresh(range).catch(() => {}); return { ...last, stale: true }; }
+    }
+    return refresh(range);
   }
 
-  return { read, stats: () => ({ ...stats, cachedFiles: cache.size }) };
+  /** Read everything once, shortest range first, so the page finds its numbers ready. */
+  async function warm() { for (const range of RANGE_IDS) await read({ range }); }
+
+  return { read, warm, stats: () => ({ ...stats, cachedFiles: cache.size }) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -499,8 +554,8 @@ const DEMO_MODELS = [
   { agent: 'codex', provider: 'openai', model: 'gpt-5.5-codex', scale: 0.35, out: 0.02 },
   { agent: 'claude', provider: 'bedrock', model: 'claude-sonnet-5-5', scale: 0.22, out: 0.03 },
   { agent: 'claude', provider: 'anthropic', model: 'claude-haiku-5-5', scale: 0.16, out: 0.04 },
-  { agent: 'claude', provider: 'anthropic', model: 'claude-fable-5-2', scale: 0.08, out: 0.025, from: 12 },
-  { agent: 'claude', provider: 'anthropic', model: 'claude-opus-4-8', scale: 0.05, out: 0.02, until: 9 },
+  { agent: 'claude', provider: 'anthropic', model: 'claude-fable-5-2', scale: 0.08, out: 0.025, maxAge: 17 },
+  { agent: 'claude', provider: 'anthropic', model: 'claude-opus-4-8', scale: 0.05, out: 0.02, minAge: 20 },
 ];
 
 function hashSeed(s) {
@@ -518,16 +573,19 @@ function seeded(seed) {   // mulberry32
   };
 }
 
+const DEMO_ALL_DAYS = 140;     // enough for "all time" to be drawn by week
+
 /** Synthetic history for `now` in the contract shape. Today's numbers grow with the time of day. */
-export function demoUsageHistory(now) {
-  const window = historyWindow(now);
+export function demoUsageHistory(now, range = DEFAULT_RANGE) {
+  const window = historyWindow(now, HISTORY_RANGES[range] ?? DEMO_ALL_DAYS);
   const dayFraction = Math.min(1, Math.max(0.05, (now - startOfDay(now)) / 86_400_000));
   const entries = DEMO_MODELS.map(m => ({ agent: m.agent, rootBedrock: false, cells: new Map() }));
   window.dayKeys.forEach((day, index) => {
     const weekday = new Date(`${day}T12:00:00`).getDay();
     const weekend = weekday === 0 || weekday === 6;
     DEMO_MODELS.forEach((m, i) => {
-      if ((m.from != null && index < m.from) || (m.until != null && index > m.until)) return;
+      const age = window.dayKeys.length - 1 - index;
+      if (age > (m.maxAge ?? Infinity) || age < (m.minAge ?? 0)) return;
       const rnd = seeded(hashSeed(`${day}|${m.provider}:${m.model}`));
       if (rnd() < (weekend ? 0.45 : 0.08)) return;                 // a quiet day for this model
       const today = index === window.dayKeys.length - 1;
@@ -547,12 +605,12 @@ export function demoUsageHistory(now) {
     });
   });
   return assembleHistory({
-    now, window, entries,
+    now, range, window, entries,
     sources: { claude: { files: 0, readable: true }, codex: { files: 0, readable: true } },
   });
 }
 
 /** The demo service: the same `read()` as the live one, over demoUsageHistory(). */
 export function createDemoUsageHistory({ clock = Date.now } = {}) {
-  return { read: async () => demoUsageHistory(clock()), stats: () => ({ scans: 0, filesOpened: 0, bytesRead: 0, cachedFiles: 0 }) };
+  return { read: async ({ range } = {}) => demoUsageHistory(clock(), range), stats: () => ({ scans: 0, filesOpened: 0, bytesRead: 0, cachedFiles: 0 }) };
 }
